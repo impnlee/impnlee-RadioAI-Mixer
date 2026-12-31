@@ -412,6 +412,28 @@ def _strip_parenthetical(text: str) -> str:
     return text
 
 
+# Ways to join the artist and the song title in a line. One is picked at random
+# for each line, so the pair phrasing changes from line to line.
+PAIR_VARIANTS_EN = (
+    "{artist} with {title}", "{title} by {artist}",
+    "{artist} and {title}", "{title} from {artist}",
+)
+PAIR_VARIANTS_FIL = (
+    "{artist} at {title}", "{artist} kasama ang {title}",
+    "{title} ng {artist}", "{title} mula kay {artist}",
+)
+
+
+def _vary_pair(template: str, rng: random.Random, filipino: bool) -> str:
+    """Swap the artist / title pair in a line for a different, equivalent phrasing."""
+    pairs = PAIR_VARIANTS_FIL if filipino else PAIR_VARIANTS_EN
+    for token in pairs:
+        if token in template:
+            others = [p for p in pairs if p != token]
+            return template.replace(token, rng.choice(others))
+    return template
+
+
 def template_line_ex(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
                      avoid: str | None = None, avoid_template: str | None = None,
                      lang: str = "en", vibe: str = "") -> tuple[str, str]:
@@ -459,7 +481,8 @@ def template_line_ex(artist: str, title: str, light: bool = False, rng: random.R
     station = "X FM Naga" if filipino else STATION
     for _ in range(6):
         chosen = rng.choice(choices)
-        line = chosen.format(artist=artist, title=title, station=station)
+        tpl = _vary_pair(chosen, rng, filipino) if rng.random() < 0.7 else chosen
+        line = tpl.format(artist=artist, title=title, station=station)
         if line != avoid:
             break
     return line, chosen
