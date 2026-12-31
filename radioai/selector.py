@@ -308,10 +308,20 @@ def _station_id_pre_filter(settings: dict | None) -> set[str]:
     return _norm_set(cfg.get("pre_subcategories") or [])
 
 
-def _is_pre_id_track(track: dict | None, pre_subs: set[str]) -> bool:
+def _is_pre_id_track(track: dict | None, pre_subs: set[str], settings: dict | None = None) -> bool:
+    """True for a pre-ID clip: a title in a pre-ID subcategory that is also an ID-type song
+    or sits in a selected station ID category. A normal music track with the same
+    subcategory name is not treated as a pre-ID clip."""
     if not track or not pre_subs:
         return False
-    return (track.get("subcategory") or "").strip().lower() in pre_subs
+    if (track.get("subcategory") or "").strip().lower() not in pre_subs:
+        return False
+    if track.get("song_type") not in (0, None):
+        return True
+    cats, _subs = _station_id_filter(settings)
+    if cats:
+        return (track.get("category") or "").strip().lower() in cats
+    return True
 
 
 def is_station_id_track(track: dict | None, settings: dict | None = None) -> bool:
@@ -325,7 +335,7 @@ def is_station_id_track(track: dict | None, settings: dict | None = None) -> boo
         return True
     if track.get("_is_id") or track.get("_added_by") == "id":
         return True
-    if _is_pre_id_track(track, _station_id_pre_filter(settings)):
+    if _is_pre_id_track(track, _station_id_pre_filter(settings), settings):
         return True
     cats, subs = _station_id_filter(settings)
     if cats or subs:
@@ -343,7 +353,7 @@ def station_id_candidates(settings: dict, pool: dict) -> tuple[list[dict], list[
     ids: list[dict] = []
     pres: list[dict] = []
     for tr, _an, _tg, _key, _artist, _title in pool["items"]:
-        if _is_pre_id_track(tr, pre_subs):
+        if _is_pre_id_track(tr, pre_subs, settings):
             pres.append(tr)  # pre-ID clips are only used before a station ID
         elif (cats or subs) and _filter_ok(tr, (cats, subs)):
             ids.append(tr)
