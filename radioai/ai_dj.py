@@ -100,6 +100,44 @@ LIGHT = [
 ]
 STATION = "X FM Naga, Philippines"
 
+# Filipino (Tagalog) lines. Used when the chosen voice is a Filipino voice.
+GENERIC_FIL = [
+    "Iyon ay {artist} kasama ang {title} — dito lang sa {station}!",
+    "Bagong kanta mula kay {artist} — {title}, dito sa {station}!",
+    "{artist} at {title} — salamat sa pakikinig sa {station}!",
+    "{title} mula kay {artist} — pakinggan mo 'yan sa {station}!",
+    "Si {artist} ang tumugtog ng {title} — huwag kang aalis, ha!",
+    "Isa pang magandang kanta — {artist}, {title}, dito sa {station}!",
+    "Kumusta? Si {artist} ang may handog na {title} ngayon!",
+    "Tara, pakinggan natin si {artist} at ang {title} dito sa X FM Naga!",
+    "Bitawan mo na ang volume — si {artist} kasama ang {title}!",
+    "Narito na si {artist} at ang {title} — dito lang sa {station}!",
+    "Heto na ang {title} mula kay {artist} — itodo na natin!",
+    "Walang tulugan — {artist} at {title} sa {station}!",
+]
+LOCAL_FIL = [
+    "Kumusta, Naga City! Si {artist} ang tumugtog ng {title}, dito sa {station}!",
+    "Mula sa Naga City hanggang buong Bicol Region — {artist} at {title} sa X FM Naga!",
+    "Tuloy lang ang saya sa Bicol — {artist} at {title}, dito sa X FM Naga!",
+    "Mapa-Naga City ka man o saanman sa Bicol, si {artist} at {title} ang tugtog ngayon sa X FM Naga!",
+    "Direkta mula sa Naga City, Pilipinas — {artist} at {title} sa {station}!",
+    "Para sa lahat ng tagapakinig sa Bicol — {artist} at {title} sa X FM Naga!",
+]
+LIGHT_FIL = [
+    "{artist}, {title}, dito sa X FM Naga!",
+    "Narito si {artist} kasama ang {title}.",
+    "{title}, ni {artist}.",
+    "Isa pang kanta — {artist}, {title}.",
+]
+
+
+def is_filipino_voice(engine: str, voice: str) -> bool:
+    """True when the voice is a Filipino / Tagalog voice (Piper tl_PH or fil / tagalog names)."""
+    if str(engine or "").lower() == "kokoro":
+        return False
+    v = str(voice or "").strip().lower()
+    return v.startswith(("tl_", "fil_")) or "filipino" in v or "tagalog" in v
+
 
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip())
@@ -113,12 +151,24 @@ def _strip_parenthetical(text: str) -> str:
 
 
 def template_line_ex(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
-                     avoid: str | None = None, avoid_template: str | None = None) -> tuple[str, str]:
-    """Make a DJ line and return (line, template). Avoids the last template when possible."""
-    artist = _strip_parenthetical(_clean(artist)) or "your favourite artist"
-    title = _strip_parenthetical(_clean(title)) or "this track"
+                     avoid: str | None = None, avoid_template: str | None = None,
+                     lang: str = "en") -> tuple[str, str]:
+    """Make a DJ line and return (line, template). Avoids the last template when possible.
+
+    lang "fil" gives Filipino (Tagalog) lines; anything else gives English lines.
+    """
+    filipino = str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog")
+    artist = _strip_parenthetical(_clean(artist)) or ("paborito mong artist" if filipino else "your favourite artist")
+    title = _strip_parenthetical(_clean(title)) or ("itong kanta" if filipino else "this track")
     rng = rng or random
-    if light:
+    if filipino:
+        if light:
+            pool = LIGHT_FIL
+        elif rng.random() < 0.25:
+            pool = LOCAL_FIL
+        else:
+            pool = GENERIC_FIL
+    elif light:
         pool = LIGHT
     elif rng.random() < 0.25:
         pool = LOCAL  # about every fourth line has a Naga City / Bicol Region shout-out
@@ -129,27 +179,32 @@ def template_line_ex(artist: str, title: str, light: bool = False, rng: random.R
     choices = [tpl for tpl in pool if tpl != avoid_template] or pool
     line = ""
     chosen = choices[0]
+    station = "X FM Naga" if filipino else STATION
     for _ in range(6):
         chosen = rng.choice(choices)
-        line = chosen.format(artist=artist, title=title, station=STATION)
+        line = chosen.format(artist=artist, title=title, station=station)
         if line != avoid:
             break
     return line, chosen
 
 
 def template_line(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
-                  avoid: str | None = None, avoid_template: str | None = None) -> str:
+                  avoid: str | None = None, avoid_template: str | None = None,
+                  lang: str = "en") -> str:
     """Make a DJ line. Each call picks a new phrase; avoid is the previous line if any."""
-    return template_line_ex(artist, title, light, rng, avoid, avoid_template)[0]
+    return template_line_ex(artist, title, light, rng, avoid, avoid_template, lang)[0]
 
 
-def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, timeout: float = 6.0) -> str | None:
+def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, timeout: float = 6.0,
+                lang: str = "en") -> str | None:
     """Ask a local Ollama model for a short DJ line. Returns None on any failure."""
     if not url or not model:
         return None
     artist = _strip_parenthetical(_clean(artist)) or "your favourite artist"
     title = _strip_parenthetical(_clean(title)) or "this track"
     next_title = _strip_parenthetical(_clean(next_title)) or "this track"
+    language = ("Write the line in Filipino (Tagalog), natural for a radio DJ in Naga City. "
+                if str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog") else "")
     prompt = (
         "You are a fun radio DJ on X FM Naga, Philippines. Write one short spoken DJ line, "
         "maximum 18 words, with a light pun on the song title or artist name. "
@@ -157,6 +212,7 @@ def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, 
         "Name the station only as 'X FM Naga' (or 'X FM Naga, Philippines'); "
         "never mention other stations or brands. "
         "About every fourth line, add a warm mention of Naga City or the Bicol Region. "
+        + language +
         "Reply with the spoken line only, no quotes, no slogan."
     )
     body = json.dumps({"model": model, "prompt": prompt, "stream": False, "options": {"temperature": 0.8}}).encode()
@@ -501,13 +557,15 @@ class AIDJ:
             except Exception:
                 old_line = None
         light = bool(cfg.get("lines_light"))
+        # Filipino voices get Filipino lines; Kokoro and English Piper voices get English lines
+        line_lang = "fil" if is_filipino_voice(engine, voice) else "en"
         line: str | None = None
         if not light and cfg.get("ollama_model"):
             line = ollama_line(job["artist"], job["title"], job["next"],
-                               cfg.get("ollama_url", ""), cfg["ollama_model"])
+                               cfg.get("ollama_url", ""), cfg["ollama_model"], lang=line_lang)
         if not line:
             line, template = template_line_ex(job["artist"], job["title"], light, avoid=old_line,
-                                              avoid_template=self._last_template)
+                                              avoid_template=self._last_template, lang=line_lang)
             self._last_template = template
         want_voice = bool(cfg.get("voice_enabled", True) and voice)
         if want_voice:
