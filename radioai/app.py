@@ -91,6 +91,13 @@ def _listbox_selection(lb: tk.Listbox) -> list[str]:
     return [lb.get(i) for i in lb.curselection()]
 
 
+def _subs_for_cats(tree: dict[str, list[str]], all_subs: list[str], picked_cats: list[str]) -> list[str]:
+    """Subcategories to show: only those of the one picked category, or all for 0 or 2+ categories."""
+    if len(picked_cats) == 1:
+        return sorted(tree.get(picked_cats[0], []))
+    return all_subs
+
+
 class Controller:
     """Owns the library, RadioDJ sync, analysis queue, AI lines and audio engine."""
 
@@ -2068,10 +2075,26 @@ class App:
         fill_cat_frame, fill_cat_lb = _make_dark_listbox(page, 5)
         fill_cat_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(fill_cat_lb, all_cats, mx.get("queue_categories"))
-        ttk.Label(page, text="Subcategories for fill queue", foreground=MUTED).pack(anchor="w", padx=16)
+        fill_sub_label = ttk.Label(page, text="Subcategories for fill queue (Ctrl/Shift click for more than one)",
+                                   foreground=MUTED, wraplength=480, justify="left")
+        fill_sub_label.pack(anchor="w", padx=16)
         fill_sub_frame, fill_sub_lb = _make_dark_listbox(page, 5)
         fill_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(fill_sub_lb, all_subs, mx.get("queue_subcategories"))
+
+        def refresh_fill_subs(_event=None) -> None:
+            """Show only the subcategories of the one selected category, or all for 0 or 2+ categories."""
+            picked_cats = _listbox_selection(fill_cat_lb)
+            if len(picked_cats) == 1:
+                fill_sub_label.configure(
+                    text=f"Subcategories in {picked_cats[0]} (Ctrl/Shift click for more than one; none selected = all in this category)")
+            else:
+                fill_sub_label.configure(text="Subcategories for fill queue (Ctrl/Shift click for more than one; none selected = all)")
+            keep = _listbox_selection(fill_sub_lb)
+            _fill_listbox(fill_sub_lb, _subs_for_cats(tree, all_subs, picked_cats), keep)
+
+        fill_cat_lb.bind("<<ListboxSelect>>", refresh_fill_subs)
+        refresh_fill_subs()
         ids_cfg = self.settings.get("station_ids") or {}
         ttk.Label(page, text="Station IDs / liners / sweepers", foreground=ACCENT,
                   font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
@@ -2092,14 +2115,41 @@ class App:
         id_cat_frame, id_cat_lb = _make_dark_listbox(page, 5)
         id_cat_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_cat_lb, all_cats, ids_cfg.get("categories"))
-        ttk.Label(page, text="Subcategories that hold IDs / liners / sweepers (Ctrl/Shift click for more than one)", foreground=MUTED).pack(anchor="w", padx=16)
+        id_sub_label = ttk.Label(page, text="Subcategories that hold IDs / liners / sweepers (Ctrl/Shift click for more than one)",
+                                 foreground=MUTED, wraplength=480, justify="left")
+        id_sub_label.pack(anchor="w", padx=16)
         id_sub_frame, id_sub_lb = _make_dark_listbox(page, 5)
         id_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_sub_lb, all_subs, ids_cfg.get("subcategories"))
-        ttk.Label(page, text="Pre-ID subcategories: at random, one can play right before a station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
+        id_pre_label = ttk.Label(page, text="Pre-ID subcategories: at random, one can play right before a station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left")
+        id_pre_label.pack(anchor="w", padx=16, pady=(4, 0))
         id_pre_frame, id_pre_lb = _make_dark_listbox(page, 4)
         id_pre_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_pre_lb, all_subs, ids_cfg.get("pre_subcategories"))
+
+        def refresh_id_subs(_event=None) -> None:
+            """Show only the subcategories of the one selected ID category, or all for 0 or 2+ categories."""
+            picked_cats = _listbox_selection(id_cat_lb)
+            if len(picked_cats) == 1:
+                values = _subs_for_cats(tree, all_subs, picked_cats)
+                note = f"in {picked_cats[0]} (none selected = all in this category)"
+                id_sub_label.configure(
+                    text=f"Subcategories that hold IDs / liners / sweepers {note}; Ctrl/Shift click for more")
+                id_pre_label.configure(
+                    text=f"Pre-ID subcategories {note}: at random, one can play right before a station ID (optional; Ctrl/Shift click for more)")
+            else:
+                values = all_subs
+                id_sub_label.configure(
+                    text="Subcategories that hold IDs / liners / sweepers (Ctrl/Shift click for more than one)")
+                id_pre_label.configure(
+                    text="Pre-ID subcategories: at random, one can play right before a station ID (optional; Ctrl/Shift click for more)")
+            keep_ids = _listbox_selection(id_sub_lb)
+            _fill_listbox(id_sub_lb, values, keep_ids)
+            keep_pre = _listbox_selection(id_pre_lb)
+            _fill_listbox(id_pre_lb, values, keep_pre)
+
+        id_cat_lb.bind("<<ListboxSelect>>", refresh_id_subs)
+        refresh_id_subs()
         pre_row = ttk.Frame(page, style="TFrame")
         pre_row.pack(anchor="w", fill="x", padx=16, pady=(0, 2))
         ttk.Label(pre_row, text="Pair a pre-ID clip with a station ID", foreground=MUTED).pack(side="left")
