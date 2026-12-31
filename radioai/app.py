@@ -327,6 +327,9 @@ class Controller:
         r = self.settings.get("radiodj", {})
         auto = bool(r.get("auto_sync", True))
         if r.get("sync_on_start", True):
+            # let the window and first paint finish before the first RadioDJ sync
+            if stop.wait(2.0):
+                return
             self._sync_once()
         if not auto:
             return
@@ -1237,8 +1240,8 @@ class Controller:
                 self._drop_orphan_pre_ids()
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
-        if index == 0 or j == 0:
-            self._sync_prepared_next()
+        # removing a station ID can also drop the pre-ID at the head, so always re-check
+        self._sync_prepared_next()
 
     def queue_remove(self, index: int) -> None:
         with self.lock:
@@ -1247,8 +1250,8 @@ class Controller:
                 self._drop_orphan_pre_ids()
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
-        if index == 0:
-            self._sync_prepared_next()
+        # removing a station ID can also drop the pre-ID at the head, so always re-check
+        self._sync_prepared_next()
 
     def queue_clear(self) -> None:
         """Remove every song from the queue and drop the prepared next song."""
@@ -1294,8 +1297,8 @@ class Controller:
                     self._drop_orphan_pre_ids()
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
-        if index == 0:
-            self._sync_prepared_next()
+        # replacing a station ID can also drop the pre-ID at the head, so always re-check
+        self._sync_prepared_next()
 
     def build_from_request(self, text: str, replace: bool = False) -> None:
         parsed = parse_request(text)

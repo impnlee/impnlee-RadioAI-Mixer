@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.20.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.21.exe`.
 
 ## Library, queue and station IDs
 
@@ -46,6 +46,12 @@ If newer voice model files are out, the button changes to "Update voices".
 Press it to download the new files into `data/tts/`, then restart the app.
 A newer engine package version is shown in the check result; it comes with the next app update.
 You can turn the startup check off in "RadioDJ + AI settings", or check by hand with "Check updates".
+
+## Startup and resources
+
+- Voice models load in the background 8 seconds after the app opens, so the window comes up first with light CPU and memory use. If a DJ line is needed sooner, the model loads on demand.
+- The first RadioDJ sync waits 2 seconds after the app opens, so the window and first paint finish first.
+- After any queue edit (move, remove or replace), the app re-checks the prepared next song. Removing or moving a station ID can also drop the pre-ID clip at the head of the queue, and the prepared next song is updated to match.
 
 ## Data folder
 

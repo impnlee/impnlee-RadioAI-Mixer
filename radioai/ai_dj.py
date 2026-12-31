@@ -811,11 +811,19 @@ class AIDJ:
         self._preload_thread: threading.Thread | None = None
         self._last_template: str | None = None
 
+    PRELOAD_DELAY_SECONDS = 8.0  # let the window open first; models load on demand if a line is needed sooner
+
     def start(self) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         if not self._thread:
             self._thread = threading.Thread(target=self._loop, name="ai-dj", daemon=True)
             self._thread.start()
+        # Load voice models only after startup, so opening the app stays light on CPU and memory.
+        threading.Thread(target=self._delayed_preload, name="tts-preload-wait", daemon=True).start()
+
+    def _delayed_preload(self) -> None:
+        if self._stop.wait(self.PRELOAD_DELAY_SECONDS):
+            return
         self._start_preload()
 
     def stop(self) -> None:
