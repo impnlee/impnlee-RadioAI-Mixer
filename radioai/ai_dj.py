@@ -580,6 +580,17 @@ def resolve_voice(cfg: dict) -> tuple[str, str]:
     return engine, voice
 
 
+def _allowed_voices(installed: list[str], wanted) -> list[str]:
+    """Installed voices limited to the saved selection; empty selection or no match = all."""
+    if not isinstance(wanted, (list, tuple)):
+        return installed
+    picked = [str(v) for v in wanted if str(v).strip()]
+    if not picked:
+        return installed
+    keep = [v for v in installed if v in picked]
+    return keep or installed
+
+
 def pick_voice(cfg: dict, rng: random.Random | None = None) -> tuple[str, str]:
     """Pick (engine, voice) for one DJ line.
 
@@ -587,29 +598,32 @@ def pick_voice(cfg: dict, rng: random.Random | None = None) -> tuple[str, str]:
     installed), then a random installed voice for that engine. In Kokoro-only
     or Piper-only mode a random voice of that engine is used when the
     random_voice setting is on; otherwise the fixed voice from settings is used.
+    Random picks use only the voices selected in random_voices_kokoro /
+    random_voices_piper (empty selection = all installed voices of that engine).
     """
     rng = rng or random
     engine = str(cfg.get("engine", "kokoro") or "kokoro").lower()
+    st = tts_status()
+    kokoro_voices = _allowed_voices(KOKORO_VOICES_LIST, cfg.get("random_voices_kokoro"))
+    piper_voices = _allowed_voices(st["piper_voices"], cfg.get("random_voices_piper"))
     if engine != "mix":
         if cfg.get("random_voice"):
-            st = tts_status()
             if engine == "kokoro" and st["kokoro_ready"]:
-                return "kokoro", rng.choice(KOKORO_VOICES_LIST)
-            if engine == "piper" and st["piper_voices"]:
-                return "piper", rng.choice(st["piper_voices"])
+                return "kokoro", rng.choice(kokoro_voices)
+            if engine == "piper" and piper_voices:
+                return "piper", rng.choice(piper_voices)
         return resolve_voice(cfg)
-    st = tts_status()
     engines = []
     if st["kokoro_ready"]:
         engines.append("kokoro")
-    if st["piper_voices"]:
+    if piper_voices:
         engines.append("piper")
     if not engines:
         return "kokoro", ""
     chosen = rng.choice(engines)
     if chosen == "kokoro":
-        return "kokoro", rng.choice(KOKORO_VOICES_LIST)
-    return "piper", rng.choice(st["piper_voices"])
+        return "kokoro", rng.choice(kokoro_voices)
+    return "piper", rng.choice(piper_voices)
 
 
 class _TTS:

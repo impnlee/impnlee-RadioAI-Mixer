@@ -2097,6 +2097,17 @@ class App:
         ttk.Label(page, text="Preview plays a short sample through the chosen output device. "
                              "Pick a voice in the box, then press its Preview button.",
                   foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(4, 0))
+        ttk.Label(page, text="Random voice picks from these (Ctrl/Shift click for more than one; "
+                             "none selected = all voices of that engine). Used when random voice is on and in Mix mode.",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(8, 0))
+        ttk.Label(page, text="Kokoro voices for random pick", foreground=MUTED).pack(anchor="w", pady=(4, 0))
+        rv_kokoro_frame, rv_kokoro_lb = _make_dark_listbox(page, 4)
+        rv_kokoro_frame.pack(fill="x", pady=(2, 4))
+        _fill_listbox(rv_kokoro_lb, KOKORO_VOICES_LIST, a.get("random_voices_kokoro"))
+        ttk.Label(page, text="Piper voices for random pick", foreground=MUTED).pack(anchor="w")
+        rv_piper_frame, rv_piper_lb = _make_dark_listbox(page, 4)
+        rv_piper_frame.pack(fill="x", pady=(2, 4))
+        _fill_listbox(rv_piper_lb, piper_voices, a.get("random_voices_piper"))
         speed_var = tk.StringVar(value=str(a.get("speed", 1.0)))
         ttk.Label(page, text="Speech speed (0.8 slow .. 1.3 fast)", foreground=MUTED).pack(anchor="w", pady=(8, 2))
         ttk.Entry(page, textvariable=speed_var).pack(fill="x")
@@ -2482,6 +2493,8 @@ class App:
                               "voice_name": kokoro_var.get().strip() or "af_heart",
                               "piper_voice": piper_var.get().strip() or "en_US-lessac-high",
                               "random_voice": bool(random_voice_var.get()),
+                              "random_voices_kokoro": _listbox_selection(rv_kokoro_lb),
+                              "random_voices_piper": _listbox_selection(rv_piper_lb),
                               "speed": speed, "duck": duck, "voice_gain": voice_gain_pct,
                               "voice_start": voice_label_to_key.get(voice_start_var.get(), "start")})
             return new
