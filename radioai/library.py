@@ -196,7 +196,7 @@ class Library:
         return [dict(r) for r in conn.execute(q).fetchall()]
 
     def library_page(self, query: str = "", category: str = "All categories",
-                     limit: int = 400) -> dict:
+                     subcategory: str = "All subcategories", limit: int = 400) -> dict:
         """Return only the rows needed for the library view (bounded by limit)."""
         conn = self._conn_for_thread()
         total = int(conn.execute(
@@ -213,6 +213,21 @@ class Library:
         if category and category != "All categories":
             where.append("COALESCE(NULLIF(TRIM(category),''),'Uncategorised') = ?")
             params.append(category)
+        # Subcategory list follows the selected category.
+        sub_where = ["absent=0", "enabled=1", "COALESCE(NULLIF(TRIM(subcategory),''),'') <> ''"]
+        sub_params: list[Any] = []
+        if category and category != "All categories":
+            sub_where.append("COALESCE(NULLIF(TRIM(category),''),'Uncategorised') = ?")
+            sub_params.append(category)
+        subcats = [r[0] for r in conn.execute(
+            "SELECT DISTINCT TRIM(subcategory) AS s FROM tracks WHERE " + " AND ".join(sub_where) +
+            " ORDER BY s", sub_params
+        ).fetchall()]
+        if subcategory and subcategory != "All subcategories" and subcategory not in subcats:
+            subcategory = "All subcategories"
+        if subcategory and subcategory != "All subcategories":
+            where.append("TRIM(COALESCE(subcategory,'')) = ?")
+            params.append(subcategory)
         q = (query or "").strip().lower()
         if q:
             like = f"%{q}%"
@@ -249,10 +264,33 @@ class Library:
                 "bpm": bpm,
                 "key": an.get("key") or "",
             })
-        return {"rows": out, "categories": cats, "total": total}
+        return {"rows": out, "categories": cats, "subcategories": subcats, "total": total}
+
+    def category_tree(self) -> dict[str, list[str]]:
+        """Map each category name to its sorted subcategory names (for pickers)."""
+        conn = self._conn_for_thread()
+        out: dict[str, set[str]] = {}
+        for r in conn.execute(
+            "SELECT COALESCE(NULLIF(TRIM(category),''),'Uncategorised') AS c, "
+            "TRIM(COALESCE(subcategory,'')) AS s FROM tracks "
+            "WHERE absent=0 AND enabled=1"
+        ).fetchall():
+            out.setdefault(r[0], set())
+            if r[1]:
+                out[r[0]].add(r[1])
+        return {c: sorted(subs) for c, subs in sorted(out.items())}
+
+    def subcategory_names(self) -> list[str]:
+        conn = self._conn_for_thread()
+        rows = conn.execute(
+            "SELECT DISTINCT TRIM(subcategory) AS s FROM tracks "
+            "WHERE absent=0 AND enabled=1 AND TRIM(COALESCE(subcategory,'')) <> '' ORDER BY s"
+        ).fetchall()
+        return [r["s"] for r in rows]
 
     def category_names(self) -> list[str]:
         """All category names seen in the local cache, including filtered-out (absent) rows."""
+        # kept for settings servers; the pickers use category_tree()
         conn = self._conn_for_thread()
         rows = conn.execute(
             "SELECT DISTINCT category FROM tracks WHERE category IS NOT NULL AND category <> '' ORDER BY category"

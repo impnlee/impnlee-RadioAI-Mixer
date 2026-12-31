@@ -28,7 +28,8 @@ from .config import APP_DIR, RESOURCE_DIR, load_settings, save_settings
 from .engine import Engine, default_output_index, list_output_devices
 from .library import Library, track_key
 from .radiodj import RadioDJError, RadioDJReader
-from .selector import build_queue, load_pool, norm_title, parse_request, pick_next, track_length
+from .selector import (build_queue, insert_station_ids, load_pool, norm_title, parse_request,
+                       pick_next, track_length)
 from .update import (RELEASES_PAGE, check_latest, cleanup_updates, describe_tts,
                      download as download_update, launch_installer, tts_updates_from, updates_dir)
 from . import __version__
@@ -43,7 +44,6 @@ TEXT = "#e8eaee"
 MUTED = "#8b93a3"
 GOOD = "#4ade80"
 BAD = "#f87171"
-ANALYSIS_AHEAD = 10  # current song plus the next queued songs to analyse ahead
 VOICE_START_LABELS = {
     "start": "At transition start",
     "beat": "On the next beat",
@@ -62,6 +62,33 @@ POST_FX_LABELS = {
 def fmt_time(sec: float) -> str:
     sec = max(0, int(sec))
     return f"{sec // 60}:{sec % 60:02d}"
+
+
+def _make_dark_listbox(parent, height: int = 5):
+    """Scrollable dark multi-select listbox. Returns (frame, listbox)."""
+    box = tk.Frame(parent, bg=PANEL)
+    lb = tk.Listbox(box, selectmode="extended", height=height, bg=PANEL_2, fg=TEXT,
+                    selectbackground=ACCENT, selectforeground="#101114", highlightthickness=0,
+                    bd=0, exportselection=False, activestyle="none", font=("Segoe UI", 9))
+    sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview)
+    lb.configure(yscrollcommand=sb.set)
+    sb.pack(side="right", fill="y")
+    lb.pack(side="left", fill="both", expand=True)
+    return box, lb
+
+
+def _fill_listbox(lb: tk.Listbox, values: list[str], selected: list[str] | None = None) -> None:
+    lb.delete(0, "end")
+    for v in values:
+        lb.insert("end", v)
+    wanted = {str(s).strip().lower() for s in (selected or []) if str(s).strip()}
+    for i, v in enumerate(values):
+        if v.strip().lower() in wanted:
+            lb.selection_set(i)
+
+
+def _listbox_selection(lb: tk.Listbox) -> list[str]:
+    return [lb.get(i) for i in lb.curselection()]
 
 
 class Controller:
@@ -195,11 +222,28 @@ class Controller:
             self.analysis.submit(track["id"], path)
 
     def _ensure_queue_analysis(self) -> None:
-        """Queue analysis for the current song and the next few songs in the queue."""
+        """Queue analysis for the current song and every song in the queue.
+
+        AnalysisManager runs only 2 workers, so a long queue decodes two files at a
+        time and stays light on CPU and memory. One batch query skips songs that
+        already have analysis saved.
+        """
         with self.lock:
             tracks = ([self.current] if self.current else []) + list(self.queue)
-        for t in tracks[:ANALYSIS_AHEAD]:
-            self._ensure_analysis(t)
+        if not tracks:
+            return
+        existing = self.library.analysis_map_for([t["id"] for t in tracks])
+        pending = set(self.analysis.pending) | set(self.analysis.active)
+        for t in tracks:
+            if t["id"] in pending:
+                continue
+            path = t.get("path") or ""
+            if not path or not Path(path).exists():
+                continue
+            if track_key(t["id"], path) in existing:
+                continue
+            self.analysis.submit(t["id"], path)
+            pending.add(t["id"])
 
     # ---------- RadioDJ sync ----------
     def _start_sync(self) -> None:
@@ -463,13 +507,37 @@ class Controller:
             crit["want_mood"], crit["want_energy"] = "chill", 0.32
         elif mood in ("club", "radio"):
             crit["want_energy"] = 0.78
+        mx = self.settings.get("mixing", {})
+        cats = [str(c).strip() for c in (mx.get("queue_categories") or []) if str(c).strip()]
+        subs = [str(s).strip() for s in (mx.get("queue_subcategories") or []) if str(s).strip()]
+        crit["categories"] = cats
+        crit["subcategories"] = subs
         return crit
 
     def queue_target(self) -> int:
         try:
-            return max(1, min(50, int(self.settings.get("mixing", {}).get("queue_size", 6))))
+            return max(1, min(200, int(self.settings.get("mixing", {}).get("queue_size", 6))))
         except (TypeError, ValueError):
             return 6
+
+    def _apply_station_ids(self, pool: dict | None = None) -> bool:
+        """Rebuild auto station-ID/liner/sweeper inserts in the queue."""
+        cfg = self.settings.get("station_ids") or {}
+        with self.lock:
+            any_ids = any(t.get("_added_by") == "id" for t in self.queue)
+            current = [dict(t) for t in self.queue]
+        if not cfg.get("enabled") and not any_ids:
+            return False
+        if not current:
+            return False
+        pool = pool or self.get_pool()
+        new_q = insert_station_ids(current, self.settings, pool)
+        if [(t.get("id"), t.get("_added_by")) for t in new_q] == \
+                [(t.get("id"), t.get("_added_by")) for t in current]:
+            return False
+        with self.lock:
+            self.queue = new_q
+        return True
 
     def dj_transitions_enabled(self) -> bool:
         return bool(self.settings.get("mixing", {}).get("dj_transitions", True))
@@ -540,7 +608,8 @@ class Controller:
         """
         target = self.queue_target()
         with self.lock:
-            need = max(0, target - len(self.queue))
+            music_now = sum(1 for t in self.queue if t.get("_added_by") != "id")
+            need = max(0, target - music_now)
             if need <= 0:
                 return False
             exclude = {t["id"] for t in self.queue}
@@ -576,7 +645,8 @@ class Controller:
         added = False
         with self.lock:
             # the queue may have changed while picking; merge safely up to the target
-            room = max(0, self.queue_target() - len(self.queue))
+            music_now = sum(1 for t in self.queue if t.get("_added_by") != "id")
+            room = max(0, self.queue_target() - music_now)
             have = {t["id"] for t in self.queue}
             for picked in picks:
                 if room <= 0:
@@ -588,6 +658,7 @@ class Controller:
                 room -= 1
                 added = True
         if added:
+            self._apply_station_ids(pool)
             self._emit("queue_changed", None)
             self._ensure_queue_analysis()
         return added
@@ -949,6 +1020,8 @@ class Controller:
         nxt = self.engine.snapshot().get("next")
         if not cur or not self.dj_transitions_enabled():
             return
+        if cur.get("_added_by") == "id":
+            return  # station IDs, liners and sweepers play clean: no DJ voice over them
         key = track_key(cur["id"], cur.get("path") or "")
         line = self.ai.lines.get(key) or cached_line(key)
         if line:
@@ -991,6 +1064,8 @@ class Controller:
 
     def _queue_dj_line(self, track: dict | None) -> None:
         if not track or not self.dj_transitions_enabled():
+            return
+        if track.get("_added_by") == "id":
             return
         key = track_key(track["id"], track.get("path") or "")
         if key == self._requested_line_key:
@@ -1117,6 +1192,8 @@ class Controller:
                 t["_locked"] = False
                 t["_added_by"] = "request"
                 self.queue.append(t)
+        if tracks:
+            self._apply_station_ids()
         if not tracks:
             self._emit("ticker", "No songs matched. Check RadioDJ categories/tags or sync the library.")
         else:
@@ -1133,14 +1210,17 @@ class Controller:
                        voice_start: str | None = None, pre_fx: str | None = None,
                        post_fx: str | None = None, random_effects: bool | None = None,
                        dynamic_fades: bool | None = None, voice_gain_pct: float | None = None,
-                       random_effects_chance: int | None = None) -> int:
+                       random_effects_chance: int | None = None,
+                       voice_enabled: bool | None = None,
+                       categories: list[str] | None = None,
+                       subcategories: list[str] | None = None) -> int:
         """Generate a queue from a prompt, category and beat-match setting.
 
         Saves the DJ transition and effect options, then fills or replaces the queue.
         Returns the number of songs added.
         """
         try:
-            n = max(1, min(50, int(count)))
+            n = max(1, min(200, int(count)))
         except (TypeError, ValueError):
             n = 6
         category = (category or "All categories").strip() or "All categories"
@@ -1148,10 +1228,12 @@ class Controller:
         old_dj, old_eff = self.dj_transitions_enabled(), self.effects_enabled()
         old_rand = self.random_effects_enabled()
         old_dynfade = self.dynamic_fades_enabled()
+        old_voice = bool(self.settings.get("ai", {}).get("voice_enabled", True))
         old_chance = self.settings.get("mixing", {}).get("random_effects_chance", 70)
         old_pre = self.settings.get("mixing", {}).get("pre_fx", "off")
         old_post = self.settings.get("mixing", {}).get("post_fx", "off")
         options_changed = (old_dj != bool(dj_transitions) or old_eff != bool(effects_enabled)
+                           or (voice_enabled is not None and bool(voice_enabled) != old_voice)
                            or (random_effects is not None and bool(random_effects) != old_rand)
                            or (dynamic_fades is not None and bool(dynamic_fades) != old_dynfade)
                            or (random_effects_chance is not None and int(random_effects_chance) != int(old_chance or 0))
@@ -1159,6 +1241,8 @@ class Controller:
                            or (post_fx is not None and post_fx != old_post))
         self.settings.setdefault("mixing", {})["dj_transitions"] = bool(dj_transitions)
         self.settings["mixing"]["effects_enabled"] = bool(effects_enabled)
+        if voice_enabled is not None:
+            self.settings.setdefault("ai", {})["voice_enabled"] = bool(voice_enabled)
         if duck_percent is not None:
             try:
                 pct = max(0.0, min(95.0, float(duck_percent)))
@@ -1200,7 +1284,12 @@ class Controller:
         if not segment:
             segment = {"want_mood": None, "want_energy": None, "terms": [], "minutes": None, "label": ""}
         segment["minutes"] = None  # the song count controls the queue size here
-        segment["category"] = None if category.lower() == "all categories" else category
+        cat_list = [str(c).strip() for c in (categories or []) if str(c).strip()]
+        if not cat_list and category.lower() != "all categories":
+            cat_list = [category]
+        segment["categories"] = cat_list
+        segment["subcategories"] = [str(s).strip() for s in (subcategories or []) if str(s).strip()]
+        segment["category"] = None
         segment["beat_match"] = bool(beat_match)
         parsed = dict(parsed)
         parsed["segments"] = [segment]
@@ -1208,9 +1297,10 @@ class Controller:
         with self.lock:
             locked_ids = {t["id"] for t in self.queue if t.get("_locked")}
             exclude = locked_ids if replace else ({t["id"] for t in self.queue} | locked_ids)
+        pool = self.get_pool()
         tracks = build_queue(self.library, self.settings, parsed, self.current,
                              self.analysis_of(self.current), exclude_ids=exclude,
-                             max_songs=n, count=n, pool=self.get_pool())
+                             max_songs=n, count=n, pool=pool)
         if replace:
             with self.lock:
                 self.queue = [t for t in self.queue if t.get("_locked")]
@@ -1220,14 +1310,20 @@ class Controller:
             t["_added_by"] = "generated"
             with self.lock:
                 self.queue.append(t)
+        if tracks:
+            self._apply_station_ids(pool)
         if not tracks:
             self._emit("ticker", "No songs matched. Check RadioDJ categories/tags or sync the library.")
         else:
             total = sum(track_length(t, self.analysis_of(t)) for t in tracks)
-            opts = f"DJ transitions {'on' if dj_transitions else 'off'}, effects {'on' if effects_enabled else 'off'}"
-            self._emit("ticker", f"Queued {len(tracks)} songs ({int(total // 60)} min; {opts}): {prompt or category}")
+            voice_now = bool(self.settings.get("ai", {}).get("voice_enabled", True))
+            opts = (f"AI DJ voice {'on' if voice_now else 'off'}, transitions "
+                    f"{'on' if dj_transitions else 'off'}, effects {'on' if effects_enabled else 'off'}")
+            label = prompt or (", ".join(cat_list) if cat_list else category)
+            self._emit("ticker", f"Queued {len(tracks)} songs ({int(total // 60)} min; {opts}): {label}")
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
+        self.ai.update_settings(self.settings)
         if options_changed and self.current and self.queue:
             with self._plan_lock:
                 self._cancel_replan()
@@ -1509,9 +1605,13 @@ class App:
         ent.pack(side="left", padx=(8, 6))
         ent.bind("<KeyRelease>", lambda e: self._schedule_library_view(180))
         self.cat_filter_var = tk.StringVar(value="All categories")
-        self.cat_filter = ttk.Combobox(srow, textvariable=self.cat_filter_var, state="readonly", width=22)
-        self.cat_filter.pack(side="left", padx=(0, 6))
-        self.cat_filter.bind("<<ComboboxSelected>>", lambda e: self._load_library_view())
+        self.cat_filter = ttk.Combobox(srow, textvariable=self.cat_filter_var, state="readonly", width=18)
+        self.cat_filter.pack(side="left", padx=(0, 4))
+        self.cat_filter.bind("<<ComboboxSelected>>", self._on_cat_filter_changed)
+        self.subcat_filter_var = tk.StringVar(value="All subcategories")
+        self.subcat_filter = ttk.Combobox(srow, textvariable=self.subcat_filter_var, state="readonly", width=18)
+        self.subcat_filter.pack(side="left", padx=(0, 6))
+        self.subcat_filter.bind("<<ComboboxSelected>>", lambda e: self._load_library_view())
         ttk.Button(srow, text="Add to queue", style="Accent.TButton", command=self._add_selected_library).pack(side="left")
         self.lib_tree = ttk.Treeview(f, columns=("title", "artist", "cat", "bpm", "key"), show="headings", height=7)
         for c, t, w in (("title", "Title", 230), ("artist", "Artist", 150), ("cat", "Category / Genre", 180), ("bpm", "BPM", 56), ("key", "Key", 56)):
@@ -1556,11 +1656,16 @@ class App:
         ttk.Label(f, text="Auto queue size (songs)", style="Muted.TLabel").grid(row=7, column=0, sticky="w", pady=(10, 2))
         qrow = ttk.Frame(f, style="Panel.TFrame")
         qrow.grid(row=8, column=0, sticky="ew")
-        self.queue_size_var = tk.StringVar(value=str(self.settings["mixing"].get("queue_size", 6)))
-        self.queue_size_combo = ttk.Combobox(qrow, textvariable=self.queue_size_var, state="readonly", width=4,
-                                             values=["5", "6", "10"])
-        self.queue_size_combo.pack(side="left")
-        self.queue_size_combo.bind("<<ComboboxSelected>>", lambda e: self._apply_queue_size())
+        try:
+            qsize0 = max(1, min(200, int(self.settings["mixing"].get("queue_size", 6))))
+        except (TypeError, ValueError):
+            qsize0 = 6
+        self.queue_size_var = tk.StringVar(value=str(qsize0))
+        self.queue_size_spin = ttk.Spinbox(qrow, from_=1, to=200, increment=1, width=5,
+                                           textvariable=self.queue_size_var, command=self._apply_queue_size)
+        self.queue_size_spin.pack(side="left")
+        self.queue_size_spin.bind("<Return>", lambda e: self._apply_queue_size())
+        self.queue_size_spin.bind("<FocusOut>", lambda e: self._apply_queue_size(False))
         ttk.Button(qrow, text="Fill queue now", command=self._fill_queue).pack(side="left", padx=(6, 0))
 
         ttk.Separator(f).grid(row=9, column=0, sticky="ew", pady=(14, 10))
@@ -1762,6 +1867,9 @@ class App:
         ttk.Label(page, text=f"Kokoro model: {'installed' if st['kokoro_ready'] else 'MISSING'}  |  "
                             f"Piper voices: {', '.join(st['piper_voices']) or 'none'}",
                   foreground=MUTED, wraplength=480).pack(anchor="w", padx=16)
+        ai_voice_enabled_var = tk.BooleanVar(value=bool(a.get("voice_enabled", True)))
+        ttk.Checkbutton(page, text="Enable AI DJ voice lines (off = keep music transitions, no spoken DJ)",
+                        variable=ai_voice_enabled_var).pack(anchor="w", pady=(8, 0))
         engine_var = tk.StringVar(value=ENGINE_LABELS.get(str(a.get("engine", "mix")).lower(), ENGINE_LABELS["mix"]))
         ttk.Label(page, text="TTS engine", foreground=MUTED).pack(anchor="w", pady=(8, 2))
         ttk.Combobox(page, textvariable=engine_var, state="readonly",
@@ -1862,6 +1970,48 @@ class App:
             ttk.Spinbox(tune, from_=lo, to=hi, increment=5, textvariable=v, width=6).grid(
                 row=row, column=1, sticky="e", padx=(10, 2), pady=2)
             ttk.Label(tune, text="%", foreground=MUTED).grid(row=row, column=2, sticky="w", pady=2)
+        tree = self.ctl.library.category_tree()
+        all_cats = list(tree.keys())
+        all_subs = sorted({s for subs in tree.values() for s in subs})
+        ttk.Label(page, text="Queue fill selection", foreground=ACCENT,
+                  font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
+        ttk.Label(page, text="Used by Fill queue now and auto fill. Ctrl/Shift click to pick more than one. "
+                             "Leave empty to use all categories and all subcategories.",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(2, 4))
+        ttk.Label(page, text="Categories for fill queue", foreground=MUTED).pack(anchor="w", padx=16)
+        fill_cat_frame, fill_cat_lb = _make_dark_listbox(page, 5)
+        fill_cat_frame.pack(fill="x", padx=16, pady=(2, 4))
+        _fill_listbox(fill_cat_lb, all_cats, mx.get("queue_categories"))
+        ttk.Label(page, text="Subcategories for fill queue", foreground=MUTED).pack(anchor="w", padx=16)
+        fill_sub_frame, fill_sub_lb = _make_dark_listbox(page, 5)
+        fill_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
+        _fill_listbox(fill_sub_lb, all_subs, mx.get("queue_subcategories"))
+        ids_cfg = self.settings.get("station_ids") or {}
+        ttk.Label(page, text="Station IDs / liners / sweepers", foreground=ACCENT,
+                  font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
+        id_enabled_var = tk.BooleanVar(value=bool(ids_cfg.get("enabled", False)))
+        ttk.Checkbutton(page, text="Insert station IDs / liners / sweepers into the queue",
+                        variable=id_enabled_var).pack(anchor="w", padx=16, pady=(4, 0))
+        id_row = ttk.Frame(page)
+        id_row.pack(anchor="w", fill="x", padx=16, pady=(4, 0))
+        ttk.Label(id_row, text="Insert one after every", foreground=MUTED).pack(side="left")
+        try:
+            every0 = max(1, min(100, int(ids_cfg.get("every", 3))))
+        except (TypeError, ValueError):
+            every0 = 3
+        id_every_var = tk.StringVar(value=str(every0))
+        ttk.Spinbox(id_row, from_=1, to=100, increment=1, textvariable=id_every_var, width=5).pack(side="left", padx=(8, 4))
+        ttk.Label(id_row, text="songs", foreground=MUTED).pack(side="left")
+        ttk.Label(page, text="Categories that hold IDs / liners / sweepers", foreground=MUTED).pack(anchor="w", padx=16, pady=(6, 0))
+        id_cat_frame, id_cat_lb = _make_dark_listbox(page, 5)
+        id_cat_frame.pack(fill="x", padx=16, pady=(2, 4))
+        _fill_listbox(id_cat_lb, all_cats, ids_cfg.get("categories"))
+        ttk.Label(page, text="Subcategories that hold IDs / liners / sweepers", foreground=MUTED).pack(anchor="w", padx=16)
+        id_sub_frame, id_sub_lb = _make_dark_listbox(page, 5)
+        id_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
+        _fill_listbox(id_sub_lb, all_subs, ids_cfg.get("subcategories"))
+        ttk.Label(page, text="IDs play clean (no DJ voice over them) and repeat the pattern every X songs.",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
         ttk.Label(page, text="Windows startup", foreground=ACCENT,
                   font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
         autostart_var = tk.BooleanVar(value=bool(autostart_enabled()))
@@ -2007,7 +2157,16 @@ class App:
                     return int(label.split()[0])
                 except Exception:
                     return None
+            try:
+                id_every = max(1, min(100, int(float(id_every_var.get() or every0))))
+            except (TypeError, ValueError):
+                id_every = every0
             new = load_settings()
+            new.setdefault("mixing", {})["queue_categories"] = _listbox_selection(fill_cat_lb)
+            new["mixing"]["queue_subcategories"] = _listbox_selection(fill_sub_lb)
+            new["station_ids"] = {"enabled": bool(id_enabled_var.get()), "every": id_every,
+                                  "categories": _listbox_selection(id_cat_lb),
+                                  "subcategories": _listbox_selection(id_sub_lb)}
             new.setdefault("streaming", {})["nowplaying_file"] = (
                 vars_["nowplaying_file"].get().strip() or "data/nowplaying.txt")
             new.setdefault("audio", {})
@@ -2038,6 +2197,7 @@ class App:
                                    "auto_sync": bool(auto_sync_var.get()),
                                    "sync_on_start": bool(sync_start_var.get())})
             new["ai"].update({"ollama_url": vars_["ollama_url"].get().strip(), "ollama_model": vars_["ollama_model"].get().strip(),
+                              "voice_enabled": bool(ai_voice_enabled_var.get()),
                               "engine": label_to_engine.get(engine_var.get(), "kokoro"),
                               "voice_name": kokoro_var.get().strip() or "af_heart",
                               "piper_voice": piper_var.get().strip() or "en_US-lessac-high",
@@ -2072,6 +2232,8 @@ class App:
             save_settings(new)
             self.settings = new
             self.ctl.update_settings(new)
+            self.ctl.ai.update_settings(new)
+            self.voice_var.set(bool(new.get("ai", {}).get("voice_enabled", True)))
             if main_changed:
                 self.ctl.engine.close()
                 self.ctl.engine = Engine(device_index=new_audio.get("device"))
@@ -2140,14 +2302,27 @@ class App:
             self.ctl.engine.clear_next()
             self.ctl._maybe_prepare_next(force=True)  # noqa: SLF001
 
-    def _apply_queue_size(self) -> None:
+    def _apply_queue_size(self, refill: bool = True) -> None:
         try:
-            n = max(1, min(50, int(self.queue_size_var.get())))
-        except ValueError:
+            n = max(1, min(200, int(float(self.queue_size_var.get()))))
+        except (TypeError, ValueError):
             n = 6
+        try:
+            old = int(self.settings.get("mixing", {}).get("queue_size", 6))
+        except (TypeError, ValueError):
+            old = 6
+        if self.queue_size_var.get() != str(n):
+            self.queue_size_var.set(str(n))
+        if n == old:
+            return
         self.settings["mixing"]["queue_size"] = n
         save_settings(self.settings)
-        self._fill_queue()
+        if refill:
+            self._fill_queue()
+
+    def _on_cat_filter_changed(self, _event=None) -> None:
+        self.subcat_filter_var.set("All subcategories")
+        self._load_library_view()
 
     def _fill_queue(self) -> None:
         self.ctl.request_auto_fill()
@@ -2239,19 +2414,31 @@ class App:
         row.pack(fill="x")
         ttk.Label(row, text="Number of songs", foreground=MUTED).pack(side="left")
         count_var = tk.StringVar(value=str(self.ctl.queue_target()))
-        ttk.Spinbox(row, from_=1, to=50, textvariable=count_var, width=6).pack(side="left", padx=(8, 0))
-        ttk.Label(row, text="(1 to 50)", foreground=MUTED).pack(side="left", padx=(6, 0))
+        ttk.Spinbox(row, from_=1, to=200, textvariable=count_var, width=6).pack(side="left", padx=(8, 0))
+        ttk.Label(row, text="(1 to 200)", foreground=MUTED).pack(side="left", padx=(6, 0))
 
-        ttk.Label(page, text="RadioDJ category", foreground=MUTED).pack(anchor="w", pady=(10, 2))
-        cats = ["All categories"] + [c for c in self._sync_category_options(set()) if c]
-        cat_var = tk.StringVar(value="All categories")
-        ttk.Combobox(page, textvariable=cat_var, values=cats, state="readonly").pack(fill="x")
+        tree = self.ctl.library.category_tree()
+        cats = list(tree.keys())
+        subs = sorted({s for values in tree.values() for s in values})
+        ttk.Label(page, text="Categories to pick (Ctrl/Shift click for more than one; none selected = all)",
+                  foreground=MUTED).pack(anchor="w", pady=(10, 2))
+        gen_cat_frame, gen_cat_lb = _make_dark_listbox(page, 5)
+        gen_cat_frame.pack(fill="x")
+        _fill_listbox(gen_cat_lb, cats, self.settings.get("mixing", {}).get("queue_categories"))
+        ttk.Label(page, text="Subcategories to pick (none selected = all)",
+                  foreground=MUTED).pack(anchor="w", pady=(8, 2))
+        gen_sub_frame, gen_sub_lb = _make_dark_listbox(page, 5)
+        gen_sub_frame.pack(fill="x")
+        _fill_listbox(gen_sub_lb, subs, self.settings.get("mixing", {}).get("queue_subcategories"))
 
         beat_var = tk.BooleanVar(value=True)
         dj_var = tk.BooleanVar(value=bool(self.settings.get("mixing", {}).get("dj_transitions", True)))
+        gen_voice_var = tk.BooleanVar(value=bool(self.settings.get("ai", {}).get("voice_enabled", True)))
         eff_var = tk.BooleanVar(value=bool(self.settings.get("mixing", {}).get("effects_enabled", True)))
         ttk.Checkbutton(page, text="Beat-match songs (tempo and key)", variable=beat_var).pack(anchor="w", pady=(12, 0))
-        ttk.Checkbutton(page, text="DJ transitions (voice lines and music ducking)", variable=dj_var).pack(anchor="w", pady=(4, 0))
+        ttk.Checkbutton(page, text="DJ transitions (music mixing and ducking under the DJ voice)", variable=dj_var).pack(anchor="w", pady=(4, 0))
+        ttk.Checkbutton(page, text="AI DJ voice lines (off = keep music transitions, no spoken DJ)",
+                        variable=gen_voice_var).pack(anchor="w", pady=(4, 0))
         duck_row = ttk.Frame(page)
         duck_row.pack(anchor="w", fill="x", pady=(4, 0))
         ttk.Label(duck_row, text="Music duck during DJ voice (%)", foreground=MUTED).pack(side="left")
@@ -2326,13 +2513,15 @@ class App:
             if state["busy"]:
                 return
             try:
-                n = max(1, min(50, int(float(count_var.get() or self.ctl.queue_target()))))
+                n = max(1, min(200, int(float(count_var.get() or self.ctl.queue_target()))))
             except ValueError:
                 n = self.ctl.queue_target()
             prompt = prompt_var.get().strip()
-            category = cat_var.get()
+            categories = _listbox_selection(gen_cat_lb)
+            subcategories = _listbox_selection(gen_sub_lb)
             beat = bool(beat_var.get())
             dj = bool(dj_var.get())
+            voice_on = bool(gen_voice_var.get())
             eff = bool(eff_var.get())
             try:
                 duck_pct = max(0.0, min(95.0, float(gen_duck_var.get() or 90)))
@@ -2358,8 +2547,9 @@ class App:
 
             def job() -> None:
                 try:
-                    added = self.ctl.generate_queue(prompt, count=n, category=category,
-                                                    beat_match=beat, dj_transitions=dj,
+                    added = self.ctl.generate_queue(prompt, count=n, beat_match=beat,
+                                                    dj_transitions=dj, voice_enabled=voice_on,
+                                                    categories=categories, subcategories=subcategories,
                                                     effects_enabled=eff, replace=replace, play=play,
                                                     duck_percent=duck_pct, voice_start=voice_start,
                                                     pre_fx=pre_fx, post_fx=post_fx,
@@ -2539,10 +2729,11 @@ class App:
         self._lib_after_id = None
         query = self.search_var.get()
         category = self.cat_filter_var.get()
+        subcategory = self.subcat_filter_var.get()
         with self._lib_state_lock:
             self._lib_generation += 1
             gen = self._lib_generation
-            self._lib_request = (gen, query, category)
+            self._lib_request = (gen, query, category, subcategory)
             if self._lib_busy:
                 return
             self._lib_busy = True
@@ -2556,15 +2747,15 @@ class App:
                 if req is None:
                     self._lib_busy = False
                     return
-            gen, query, category = req
+            gen, query, category, subcategory = req
             try:
-                data = self.ctl.library.library_page(query, category, limit=400)
+                data = self.ctl.library.library_page(query, category, subcategory, limit=400)
             except Exception as exc:
                 data = {"error": str(exc)}
-            self.ctl._emit("library_rows", (gen, query, category, data))  # noqa: SLF001
+            self.ctl._emit("library_rows", (gen, query, category, subcategory, data))  # noqa: SLF001
 
     def _apply_library_rows(self, data) -> None:
-        gen, query, category, payload = data
+        gen, query, category, subcategory, payload = data
         if gen != self._lib_generation:
             return
         if payload.get("error"):
@@ -2574,6 +2765,10 @@ class App:
         self.cat_filter["values"] = values
         if self.cat_filter_var.get() not in values:
             self.cat_filter_var.set("All categories")
+        sub_values = ["All subcategories"] + [s for s in payload.get("subcategories", []) if s]
+        self.subcat_filter["values"] = sub_values
+        if self.subcat_filter_var.get() not in sub_values:
+            self.subcat_filter_var.set("All subcategories")
         rows = payload.get("rows") or []
         if self._lib_insert_after_id is not None:
             try:

@@ -23,6 +23,12 @@ DB_FILE = DATA_DIR / "mixer.db"
 DEFAULTS = {
     "start_with_windows": False,   # add this app to the Windows sign-in startup list
     "updates": {"auto_check": True},  # check GitHub releases for a newer version at startup
+    "station_ids": {              # insert station IDs / liners / sweepers into the queue
+        "enabled": False,
+        "every": 3,               # insert one after every X songs
+        "categories": [],         # RadioDJ categories that hold IDs / liners / sweepers
+        "subcategories": [],
+    },
     "radiodj": {
         "host": "127.0.0.1",
         "port": 3306,
@@ -56,8 +62,10 @@ DEFAULTS = {
         "repeat_minutes": 60,          # avoid the same track for this many minutes (0 = off)
         "artist_repeat_minutes": 30,   # avoid the same artist for this many minutes (0 = off)
         "title_repeat_minutes": 120,   # avoid the same title for this many minutes (0 = off)
-        "queue_size": 6,               # auto-fill keeps the queue around this size
-        "dj_transitions": True,        # DJ voice lines and ducking during transitions
+        "queue_size": 6,               # auto-fill keeps the queue around this size (1..200)
+        "queue_categories": [],        # categories used by auto fill; empty list = all categories
+        "queue_subcategories": [],     # subcategories used by auto fill; empty list = all subcategories
+        "dj_transitions": True,        # DJ voice lines and ducking during transitions (ai.voice_enabled off = transitions only)
         "effects_enabled": True,       # beat blend, bass swap, echo, loop roll transition effects
         "pre_fx": "off",               # "off" or "riser" before the mix point (used when random_effects is off)
         "post_fx": "off",              # "off" or "echo_tail" after the DJ voice (used when random_effects is off)

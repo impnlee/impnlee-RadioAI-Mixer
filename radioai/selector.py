@@ -76,7 +76,7 @@ def parse_request(text: str) -> dict:
     count_m = re.search(r"\b(\d{1,2})\s+(?:(?!\d)[a-z&'\-]+\s+){0,4}(?:songs?|tracks?)\b", low)
     if count_m:
         try:
-            out["count"] = max(1, min(50, int(count_m.group(1))))
+            out["count"] = max(1, min(200, int(count_m.group(1))))
         except ValueError:
             pass
 
@@ -242,13 +242,11 @@ def pick_next(library, settings: dict, crit: dict, current_track: dict | None,
         if title:
             recent_titles.add(title)
     best, best_score = None, None
-    category_filter = str(crit.get("category") or "").strip().lower()
-    if category_filter == "all categories":
-        category_filter = ""
+    allowed = _allowed_filters(crit)
     for tr, an, tg, key, artist, title in items:
         if tr["id"] in exclude_ids or tr.get("song_type") not in (0, None):
             continue  # music only; jingles/IDs handled later
-        if category_filter and (tr.get("category") or "").strip().lower() != category_filter:
+        if not _filter_ok(tr, allowed):
             continue
         if title in recent_titles:
             continue
@@ -260,12 +258,99 @@ def pick_next(library, settings: dict, crit: dict, current_track: dict | None,
         for tr, an, tg, key, artist, title in items:
             if tr["id"] in exclude_ids or tr.get("song_type") not in (0, None) or tr["id"] in played_ids:
                 continue
-            if category_filter and (tr.get("category") or "").strip().lower() != category_filter:
+            if not _filter_ok(tr, allowed):
                 continue
             s = score_track(tr, an, tg, crit, current_analysis, set(), set(), rng)
             if s is not None and (best_score is None or s > best_score):
                 best, best_score = tr, s
     return best
+
+
+def _norm_set(values) -> set[str]:
+    return {str(v).strip().lower() for v in (values or []) if str(v).strip()}
+
+
+def _allowed_filters(crit: dict) -> tuple[set[str], set[str]]:
+    """Return (categories, subcategories) filter sets. Empty set = no limit.
+
+    The old single crit["category"] value is still accepted."""
+    cats = _norm_set(crit.get("categories") or [])
+    subs = _norm_set(crit.get("subcategories") or [])
+    single = str(crit.get("category") or "").strip().lower()
+    if single and single != "all categories":
+        cats.add(single)
+    cats.discard("all categories")
+    subs.discard("all subcategories")
+    return cats, subs
+
+
+def _filter_ok(track: dict, allowed: tuple[set[str], set[str]]) -> bool:
+    cats, subs = allowed
+    cat = (track.get("category") or "").strip().lower()
+    sub = (track.get("subcategory") or "").strip().lower()
+    if cats and cat not in cats:
+        return False
+    if subs and sub not in subs:
+        return False
+    return True
+
+
+def pick_station_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
+                    pool: dict, rng: random.Random) -> dict | None:
+    """Pick one station ID / liner / sweeper from the selected category/subcategory pool."""
+    cfg = settings.get("station_ids") or {}
+    cats = _norm_set(cfg.get("categories") or [])
+    subs = _norm_set(cfg.get("subcategories") or [])
+    cats.discard("all categories")
+    subs.discard("all subcategories")
+    if not cats and not subs:
+        return None
+    cands = []
+    for tr, _an, _tg, _key, _artist, _title in pool["items"]:
+        if tr["id"] in exclude_ids:
+            continue
+        if _filter_ok(tr, (cats, subs)):
+            cands.append(tr)
+    if not cands:
+        return None
+    used = set(used_ids)
+    fresh = [t for t in cands if t["id"] not in used]
+    return rng.choice(fresh or cands)
+
+
+def insert_station_ids(songs: list[dict], settings: dict, pool: dict,
+                       rng: random.Random | None = None) -> list[dict]:
+    """Rebuild auto-inserted station IDs: one after every X songs in the queue.
+
+    Old auto IDs (_added_by == 'id') are removed first so repeated fills keep
+    a clean pattern and changed settings take effect."""
+    rng = rng or random.Random()
+    cfg = settings.get("station_ids") or {}
+    base = [dict(t) for t in songs if t.get("_added_by") != "id"]
+    if not cfg.get("enabled"):
+        return base
+    try:
+        every = max(1, min(100, int(cfg.get("every", 3))))
+    except (TypeError, ValueError):
+        every = 3
+    exclude = {t["id"] for t in base}
+    out: list[dict] = []
+    used_ids: list[int] = []
+    since = 0
+    for t in base:
+        out.append(t)
+        since += 1
+        if since >= every:
+            sid = pick_station_id(settings, exclude, used_ids, pool, rng)
+            if sid:
+                item = dict(sid)
+                item["_locked"] = False
+                item["_added_by"] = "id"
+                item["_is_id"] = True
+                out.append(item)
+                used_ids.append(sid["id"])
+                since = 0
+    return out
 
 
 def track_length(track: dict, analysis: dict | None) -> float:
@@ -277,7 +362,7 @@ def track_length(track: dict, analysis: dict | None) -> float:
 
 def build_queue(library, settings: dict, parsed: dict, current_track: dict | None,
                 current_analysis: dict | None, exclude_ids: set[int] | None = None,
-                max_songs: int = 60, count: int | None = None,
+                max_songs: int = 200, count: int | None = None,
                 pool: dict | None = None) -> list[dict]:
     """Pick songs for the parsed request. Returns track dicts in play order."""
     rng = random.Random()
@@ -296,7 +381,7 @@ def build_queue(library, settings: dict, parsed: dict, current_track: dict | Non
     segments = parsed.get("segments") or []
     total_target = count if count is not None else parsed.get("count")
     try:
-        total_target = max(1, min(50, int(total_target))) if total_target is not None else None
+        total_target = max(1, min(200, int(total_target))) if total_target is not None else None
     except (TypeError, ValueError):
         total_target = None
     for seg in segments:
@@ -309,7 +394,7 @@ def build_queue(library, settings: dict, parsed: dict, current_track: dict | Non
             seg_target = total_target
         if seg_target is not None:
             try:
-                seg_target = max(1, min(50, int(seg_target)))
+                seg_target = max(1, min(200, int(seg_target)))
             except (TypeError, ValueError):
                 seg_target = None
         picked_for_seg = 0
