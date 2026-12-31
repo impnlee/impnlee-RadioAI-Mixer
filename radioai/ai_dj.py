@@ -218,12 +218,19 @@ def pick_voice(cfg: dict, rng: random.Random | None = None) -> tuple[str, str]:
     """Pick (engine, voice) for one DJ line.
 
     In mix mode Kokoro and Piper are chosen at random (50/50 when both are
-    installed), then a random installed voice for that engine. Other modes use
-    the fixed engine and voice from settings.
+    installed), then a random installed voice for that engine. In Kokoro-only
+    or Piper-only mode a random voice of that engine is used when the
+    random_voice setting is on; otherwise the fixed voice from settings is used.
     """
     rng = rng or random
     engine = str(cfg.get("engine", "kokoro") or "kokoro").lower()
     if engine != "mix":
+        if cfg.get("random_voice"):
+            st = tts_status()
+            if engine == "kokoro" and st["kokoro_ready"]:
+                return "kokoro", rng.choice(KOKORO_VOICES_LIST)
+            if engine == "piper" and st["piper_voices"]:
+                return "piper", rng.choice(st["piper_voices"])
         return resolve_voice(cfg)
     st = tts_status()
     engines = []

@@ -48,6 +48,7 @@ DEFAULTS = {
         "engine": "mix",               # "mix" = random Kokoro/Piper + random voice; or "kokoro" / "piper"
         "voice_name": "af_heart",      # Kokoro voice
         "piper_voice": "en_US-lessac-high",  # Piper voice model name (no .onnx)
+        "random_voice": False,         # True = random voice of the chosen engine for each DJ line
         "speed": 1.0,                  # 0.8 slow .. 1.3 fast
         "duck": 0.9,                   # music drop under DJ voice (0 .. 0.95; 0.9 = music at 10%)
         "voice_gain": 140,             # DJ voice level percent (100 = old level, 140 = louder)

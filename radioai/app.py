@@ -1917,8 +1917,13 @@ class App:
         ttk.Combobox(page, textvariable=engine_var, state="readonly",
                      values=[ENGINE_LABELS["mix"], ENGINE_LABELS["kokoro"], ENGINE_LABELS["piper"]]).pack(fill="x")
         ttk.Label(page, text="Mix picks Kokoro or Piper at random for each DJ line, and a random installed voice for that engine. "
-                             "The two voice boxes below are used only in Kokoro-only or Piper-only mode.",
+                             "In Kokoro-only or Piper-only mode, tick the box below to pick a random voice of that engine.",
                   foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(4, 0))
+        random_voice_var = tk.BooleanVar(value=bool(a.get("random_voice", False)))
+        ttk.Checkbutton(page, text="Random voice each DJ line (Kokoro-only or Piper-only mode: random voice of that engine)",
+                        variable=random_voice_var).pack(anchor="w", pady=(6, 0))
+        ttk.Label(page, text="When random voice is on, the two voice boxes below are only used for Preview and for preloading.",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(2, 0))
         kokoro_var = tk.StringVar(value=a.get("voice_name", "af_heart"))
         ttk.Label(page, text="Kokoro voice (best quality)",
                   foreground=MUTED).pack(anchor="w", pady=(8, 2))
@@ -2243,6 +2248,7 @@ class App:
                               "engine": label_to_engine.get(engine_var.get(), "kokoro"),
                               "voice_name": kokoro_var.get().strip() or "af_heart",
                               "piper_voice": piper_var.get().strip() or "en_US-lessac-high",
+                              "random_voice": bool(random_voice_var.get()),
                               "speed": speed, "duck": duck, "voice_gain": voice_gain_pct,
                               "voice_start": voice_label_to_key.get(voice_start_var.get(), "start")})
             return new
