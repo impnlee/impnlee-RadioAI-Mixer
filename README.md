@@ -50,25 +50,15 @@ Install PyInstaller first:
 py -m pip install pyinstaller
 ```
 
-Build from the project folder. Use the full path to the `assets` folder in `--add-data`,
-because PyInstaller reads relative paths from the `build` folder:
+Build from the project folder with the PowerShell script:
 
-```bash
-py -m PyInstaller --noconfirm --clean --onefile --windowed ^
-  --name "impnlee RadioAI Mixer" ^
-  --icon "C:\path\to\RadioAI Mixer\assets\impnlee.ico" ^
-  --add-data "C:\path\to\RadioAI Mixer\assets\impnlee-mark-40.png;assets" ^
-  --add-data "C:\path\to\RadioAI Mixer\assets\impnlee-wordmark.png;assets" ^
-  --add-data "C:\path\to\RadioAI Mixer\assets\impnlee.ico;assets" ^
-  --add-data "C:\path\to\RadioAI Mixer\assets\impnlee-mark.png;assets" ^
-  --distpath . --workpath build --specpath build ^
-  --collect-all kokoro_onnx --collect-all piper_tts --collect-all espeakng_loader ^
-  --collect-all phonemizer --collect-all onnxruntime ^
-  --hidden-import soundfile --hidden-import sounddevice --hidden-import pymysql ^
-  run.py
+```powershell
+.\build.ps1
 ```
 
-Replace `C:\path\to\RadioAI Mixer` with your project folder.
+The script fills in the full paths to the `assets` files.
+It needs `py` on PATH. To use another Python command, run `.\build.ps1 -Python python`.
+Run the script from the project folder.
 The build puts `impnlee RadioAI Mixer.exe` in the project folder.
 Keep the `ffmpeg/` folder and the `data/` folder next to the exe.
 
