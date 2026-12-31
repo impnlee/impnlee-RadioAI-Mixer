@@ -55,6 +55,9 @@ DEFAULTS = {
         "duck": 0.9,                   # music drop under DJ voice (0 .. 0.95; 0.9 = music at 10%)
         "voice_gain": 140,             # DJ voice level percent (100 = old level, 140 = louder)
         "voice_start": "start",        # "start" = at transition start; "beat" = next beat; "downbeat" = next downbeat
+        "voice_mode": "always",        # "always" = every song transition; "chance" = by percent; "every" = one line per X songs
+        "voice_chance": 50,             # percent chance of a DJ voice per song when voice_mode is "chance"
+        "voice_every": 3,               # one DJ voice line every X songs when voice_mode is "every"
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "",
         "lines_light": False,

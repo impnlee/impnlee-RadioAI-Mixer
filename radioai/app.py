@@ -49,6 +49,38 @@ VOICE_START_LABELS = {
     "beat": "On the next beat",
     "downbeat": "On the next downbeat",
 }
+VOICE_MODE_LABELS = {
+    "always": "Every song transition",
+    "chance": "By chance (percent)",
+    "every": "Every X songs",
+}
+
+
+def voice_slot(mode: str, chance, every, skipped: int, rng: random.Random) -> tuple[bool, int]:
+    """Decide if the DJ voice plays at this song-to-song transition.
+
+    mode "always": every song transition. "chance": chance percent of songs.
+    "every": one song in every `every` songs. `skipped` is the number of songs
+    since the last voice line. Returns (play, new_skipped).
+    """
+    m = str(mode or "always").lower()
+    try:
+        pct = max(0.0, min(100.0, float(chance)))
+    except (TypeError, ValueError):
+        pct = 50.0
+    try:
+        n = max(1, int(every))
+    except (TypeError, ValueError):
+        n = 3
+    if m == "chance":
+        if rng.random() * 100.0 < pct:
+            return True, 0
+        return False, skipped + 1
+    if m == "every":
+        if skipped + 1 >= n:
+            return True, 0
+        return False, skipped + 1
+    return True, 0
 PRE_FX_LABELS = {
     "off": "Off",
     "riser": "Riser before the mix",
@@ -131,6 +163,9 @@ class Controller:
         self._preparing_for: int | None = None
         self._planned_next_id: int | None = None  # one plan per next song until the song changes
         self._requested_line_key: str | None = None  # line already asked for the next song
+        self._dj_planned_key: str | None = None      # song whose DJ voice slot is already decided
+        self._dj_voice_key: str | None = None        # song that gets a DJ voice at its transition
+        self._voice_skipped = 0                      # songs since the last DJ voice line
         self._fill_pending = False
         self._autoplay_after_fill = False
         self._pool_cache: dict | None = None
@@ -758,6 +793,8 @@ class Controller:
         self._preparing_for = None
         self._planned_next_id = None
         self._requested_line_key = None
+        self._dj_planned_key = None
+        self._dj_voice_key = None
         self.current = track
         self._write_now_playing(track)
         self._log_play(track)
@@ -900,6 +937,8 @@ class Controller:
         self._preparing_for = None
         self._planned_next_id = None
         self._requested_line_key = None
+        self._dj_planned_key = None
+        self._dj_voice_key = None
         self._autoplay_after_fill = False
         self._emit("now_playing", None)
 
@@ -925,6 +964,8 @@ class Controller:
             self._preparing_for = None
             self._planned_next_id = None
             self._requested_line_key = None
+            self._dj_planned_key = None
+            self._dj_voice_key = None
             self._maybe_prepare_next()
 
     def _maybe_prepare_next(self, fill: bool = True, force: bool = False) -> None:
@@ -1070,15 +1111,17 @@ class Controller:
         nxt = self.engine.snapshot().get("next")
         if not cur or not self.dj_transitions_enabled():
             return
-        if is_station_id_track(cur, self.settings):
-            return  # station IDs, liners and sweepers play clean: no DJ voice over them
+        cur_is_id = is_station_id_track(cur, self.settings)
+        nxt_is_id = bool(nxt and is_station_id_track(nxt, self.settings))
         key = track_key(cur["id"], cur.get("path") or "")
-        line = self.ai.lines.get(key) or cached_line(key)
+        line = None if cur_is_id else (self.ai.lines.get(key) or cached_line(key))
         if line:
             self.ai.lines[key] = line
         self._emit("transition_now", (plan, line, cur, nxt))
         ai_cfg = self.settings.get("ai", {})
-        if ai_cfg.get("voice_enabled", True) and line:
+        # DJ voice: only for a song given a voice slot, and never next to an ID / pre-ID.
+        if (line and not cur_is_id and not nxt_is_id
+                and self._dj_voice_key == key and ai_cfg.get("voice_enabled", True)):
             engine, voice = self.ai.voice_for(key) or resolve_voice(ai_cfg)
             vp = voice_path_for(key, engine, voice)
             if voice and vp.exists() and vp.stat().st_size > 1000:
@@ -1100,7 +1143,7 @@ class Controller:
                                        echo_tail=(post_fx == "echo_tail"),
                                        echo_strength=self.echo_strength())
         # pre-write / pre-voice the line for the next song while music still plays
-        if nxt and not is_station_id_track(nxt, self.settings):
+        if nxt and not nxt_is_id:
             with self.lock:
                 q = self.queue
                 if q and q[0].get("id") == nxt.get("id"):
@@ -1108,12 +1151,38 @@ class Controller:
                 else:
                     following = q[0] if q else None
             nkey = track_key(nxt["id"], nxt.get("path") or "")
-            nan = self.analysis_of(nxt) or {}
-            self.ai.request(nkey, nxt.get("artist") or "", nxt.get("title") or "",
-                            following.get("title") if following else "",
-                            energy=nan.get("energy"), mood=nan.get("mood") or "",
-                            bpm=nan.get("bpm"))
-            self._requested_line_key = nkey
+            self._dj_planned_key = nkey
+            play_next = self._plan_dj_voice(nxt)
+            self._dj_voice_key = nkey if play_next else None
+            if play_next:
+                nan = self.analysis_of(nxt) or {}
+                self.ai.request(nkey, nxt.get("artist") or "", nxt.get("title") or "",
+                                following.get("title") if following else "",
+                                energy=nan.get("energy"), mood=nan.get("mood") or "",
+                                bpm=nan.get("bpm"))
+                self._requested_line_key = nkey
+            else:
+                self._requested_line_key = None
+        elif nxt_is_id:
+            # a station ID or pre-ID clip plays clean: no DJ voice and no line for it
+            self._requested_line_key = None
+            self._dj_planned_key = None
+            self._dj_voice_key = None
+
+    def _plan_dj_voice(self, track: dict | None) -> bool:
+        """Decide once for a song whether its transition gets a DJ voice line."""
+        if not track or not self.dj_transitions_enabled():
+            return False
+        if is_station_id_track(track, self.settings):
+            return False
+        ai_cfg = self.settings.get("ai", {})
+        if not ai_cfg.get("voice_enabled", True):
+            return False
+        mode = str(ai_cfg.get("voice_mode", "always") or "always").lower()
+        play, self._voice_skipped = voice_slot(mode, ai_cfg.get("voice_chance", 50),
+                                               ai_cfg.get("voice_every", 3),
+                                               self._voice_skipped, random.Random())
+        return play
 
     def _queue_dj_line(self, track: dict | None) -> None:
         if not track or not self.dj_transitions_enabled():
@@ -1125,7 +1194,14 @@ class Controller:
             # the line for this play was already asked for at the previous transition
             self._requested_line_key = None
             return
+        if key == self._dj_planned_key:
+            return  # the DJ voice slot for this play was already decided
         self._requested_line_key = None
+        play = self._plan_dj_voice(track)
+        self._dj_planned_key = key
+        self._dj_voice_key = key if play else None
+        if not play:
+            return
         with self.lock:
             nxt_title = self.queue[0].get("title", "") if self.queue else ""
         self.request_line_for(track, nxt_title)
@@ -1182,6 +1258,8 @@ class Controller:
         self._preparing_for = None
         self._planned_next_id = None
         self._requested_line_key = None
+        self._dj_planned_key = None
+        self._dj_voice_key = None
         self.engine.clear_next()
         self._emit("queue_changed", None)
 
@@ -1405,6 +1483,8 @@ class Controller:
                 self._preparing_for = None
                 self._planned_next_id = None
                 self._requested_line_key = None
+                self._dj_planned_key = None
+                self._dj_voice_key = None
                 self.engine.clear_next()
                 self._maybe_prepare_next(force=True)
         else:
@@ -1958,6 +2038,36 @@ class App:
         ai_voice_enabled_var = tk.BooleanVar(value=bool(a.get("voice_enabled", True)))
         ttk.Checkbutton(page, text="Enable AI DJ voice lines (off = keep music transitions, no spoken DJ)",
                         variable=ai_voice_enabled_var).pack(anchor="w", pady=(8, 0))
+        cur_vm = str(a.get("voice_mode", "always") or "always").lower()
+        if cur_vm not in VOICE_MODE_LABELS:
+            cur_vm = "always"
+        voice_mode_var = tk.StringVar(value=VOICE_MODE_LABELS[cur_vm])
+        ttk.Label(page, text="When the DJ voice plays (song to song only; never at a station ID or pre-ID clip)",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(8, 2))
+        ttk.Combobox(page, textvariable=voice_mode_var, state="readonly",
+                     values=list(VOICE_MODE_LABELS.values())).pack(fill="x")
+        try:
+            v_chance0 = max(0, min(100, int(round(float(a.get("voice_chance", 50))))))
+        except (TypeError, ValueError):
+            v_chance0 = 50
+        try:
+            v_every0 = max(1, min(50, int(float(a.get("voice_every", 3)))))
+        except (TypeError, ValueError):
+            v_every0 = 3
+        vm_row = ttk.Frame(page)
+        vm_row.pack(anchor="w", fill="x", pady=(4, 0))
+        ttk.Label(vm_row, text="Chance per song", foreground=MUTED).pack(side="left")
+        voice_chance_var = tk.StringVar(value=str(v_chance0))
+        ttk.Spinbox(vm_row, from_=0, to=100, increment=5, textvariable=voice_chance_var, width=5).pack(side="left", padx=(8, 4))
+        ttk.Label(vm_row, text="%", foreground=MUTED).pack(side="left")
+        ttk.Label(vm_row, text="      Every", foreground=MUTED).pack(side="left")
+        voice_every_var = tk.StringVar(value=str(v_every0))
+        ttk.Spinbox(vm_row, from_=1, to=50, increment=1, textvariable=voice_every_var, width=5).pack(side="left", padx=(8, 4))
+        ttk.Label(vm_row, text="songs", foreground=MUTED).pack(side="left")
+        ttk.Label(page, text="By chance: each song transition gets a DJ voice with this percent chance. "
+                             "Every X songs: one DJ voice line per X songs. "
+                             "At a station ID or pre-ID clip, the voice never plays and the ID stays clean.",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", pady=(2, 0))
         engine_var = tk.StringVar(value=ENGINE_LABELS.get(str(a.get("engine", "mix")).lower(), ENGINE_LABELS["mix"]))
         ttk.Label(page, text="TTS engine", foreground=MUTED).pack(anchor="w", pady=(8, 2))
         ttk.Combobox(page, textvariable=engine_var, state="readonly",
@@ -2266,6 +2376,7 @@ class App:
 
         label_to_engine = {v: k for k, v in ENGINE_LABELS.items()}
         voice_label_to_key = {v: k for k, v in VOICE_START_LABELS.items()}
+        voice_mode_label_to_key = {v: k for k, v in VOICE_MODE_LABELS.items()}
         pre_label_to_key = {v: k for k, v in PRE_FX_LABELS.items()}
         post_label_to_key = {v: k for k, v in POST_FX_LABELS.items()}
 
@@ -2354,8 +2465,19 @@ class App:
                                    "categories": [name for name, v in cat_vars.items() if v.get()],
                                    "auto_sync": bool(auto_sync_var.get()),
                                    "sync_on_start": bool(sync_start_var.get())})
+            try:
+                v_chance = max(0, min(100, int(round(float(voice_chance_var.get() or v_chance0)))))
+            except (TypeError, ValueError):
+                v_chance = v_chance0
+            try:
+                v_every = max(1, min(50, int(float(voice_every_var.get() or v_every0))))
+            except (TypeError, ValueError):
+                v_every = v_every0
             new["ai"].update({"ollama_url": vars_["ollama_url"].get().strip(), "ollama_model": vars_["ollama_model"].get().strip(),
                               "voice_enabled": bool(ai_voice_enabled_var.get()),
+                              "voice_mode": voice_mode_label_to_key.get(voice_mode_var.get(), "always"),
+                              "voice_chance": v_chance,
+                              "voice_every": v_every,
                               "engine": label_to_engine.get(engine_var.get(), "kokoro"),
                               "voice_name": kokoro_var.get().strip() or "af_heart",
                               "piper_voice": piper_var.get().strip() or "en_US-lessac-high",
@@ -2458,6 +2580,8 @@ class App:
             self.ctl._preparing_for = None  # noqa: SLF001
             self.ctl._planned_next_id = None  # noqa: SLF001
             self.ctl._requested_line_key = None  # noqa: SLF001
+            self.ctl._dj_planned_key = None  # noqa: SLF001
+            self.ctl._dj_voice_key = None  # noqa: SLF001
             self.ctl.engine.clear_next()
             self.ctl._maybe_prepare_next(force=True)  # noqa: SLF001
 
