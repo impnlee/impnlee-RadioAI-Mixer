@@ -699,9 +699,30 @@ class Controller:
                 self._fill_pending = False
             self._emit("fill_done", added)
 
+    def _drop_orphan_pre_ids(self) -> bool:
+        """Remove queued pre-ID clips that are no longer followed by a station ID.
+
+        A pre-ID clip must always play right before a station ID. If a queue edit
+        removes or moves the station ID after it, the pre-ID clip is dropped so it
+        never plays alone. Call this with the queue lock held. Returns True when
+        the queue changed.
+        """
+        changed = False
+        for i in range(len(self.queue) - 1, -1, -1):
+            t = self.queue[i]
+            if not t.get("_is_pre_id"):
+                continue
+            nxt = self.queue[i + 1] if i + 1 < len(self.queue) else None
+            if (nxt is None or nxt.get("_is_pre_id")
+                    or not is_station_id_track(nxt, self.settings)):
+                del self.queue[i]
+                changed = True
+        return changed
+
     def play_next_manual(self) -> None:
         """Start the first unlocked queued song. If the queue is empty, fill it first."""
         with self.lock:
+            self._drop_orphan_pre_ids()
             if self.queue:
                 self._autoplay_after_fill = False
                 track = self.queue.pop(0)
@@ -912,10 +933,14 @@ class Controller:
             if not snap["playing"] or snap["next"] is not None or snap["in_transition"]:
                 return
             target = self.queue_target()
+            dropped = False
             with self.lock:
+                dropped = self._drop_orphan_pre_ids()
                 size = len(self.queue)
                 nxt = self.queue[0] if self.queue else None
                 cur = self.current
+            if dropped:
+                self._emit("queue_changed", None)
             if fill and size < target:
                 self.request_auto_fill()
             if nxt is None or cur is None:
@@ -974,6 +999,7 @@ class Controller:
                 # the prepared song has now started; drop it from the queue head
                 if track and self.queue and self.queue[0].get("id") == track.get("id"):
                     self.queue.pop(0)
+                self._drop_orphan_pre_ids()
             self.current = track
             if track:
                 self._write_now_playing(track)
@@ -1125,6 +1151,7 @@ class Controller:
                 if self.queue[index].get("_locked") or self.queue[j].get("_locked"):
                     return
                 self.queue[index], self.queue[j] = self.queue[j], self.queue[index]
+                self._drop_orphan_pre_ids()
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
         if index == 0 or j == 0:
@@ -1134,6 +1161,7 @@ class Controller:
         with self.lock:
             if 0 <= index < len(self.queue) and not self.queue[index].get("_locked"):
                 self.queue.pop(index)
+                self._drop_orphan_pre_ids()
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
         if index == 0:
@@ -1162,17 +1190,23 @@ class Controller:
             if not (0 <= index < len(self.queue)) or self.queue[index].get("_locked"):
                 return
             old = self.queue[index]
-            crit = self._default_crit()
             cur = self.current
             cur_an = self.analysis_of(cur)
             exclude = {old["id"]} | {t["id"] for t in self.queue}
-            picked = pick_next(self.library, self.settings, crit, cur, cur_an, exclude,
-                               set(), set(), random.Random(), set(), pool=self.get_pool())
-            if picked:
-                p = dict(picked)
-                p["_locked"] = False
-                p["_added_by"] = "swap"
-                self.queue[index] = p
+        # pick without the lock held: scoring the pool can take a moment
+        crit = self._default_crit()
+        picked = pick_next(self.library, self.settings, crit, cur, cur_an, exclude,
+                           set(), set(), random.Random(), set(), pool=self.get_pool())
+        if picked:
+            with self.lock:
+                # the queue may have changed while picking; only replace the same slot
+                if (0 <= index < len(self.queue) and not self.queue[index].get("_locked")
+                        and self.queue[index].get("id") == old.get("id")):
+                    p = dict(picked)
+                    p["_locked"] = False
+                    p["_added_by"] = "swap"
+                    self.queue[index] = p
+                    self._drop_orphan_pre_ids()
         self._emit("queue_changed", None)
         self._ensure_queue_analysis()
         if index == 0:
