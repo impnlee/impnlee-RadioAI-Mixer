@@ -316,6 +316,36 @@ class Controller:
             self._incremental_error = msg
             self._emit("sync", msg)
 
+    def _save_radiodj_tree(self, snapshot: dict) -> None:
+        """Save category -> subcategory names from RadioDJ parent ids to the cache."""
+        try:
+            categories = snapshot.get("categories") or {}
+            subcats = snapshot.get("subcategories") or {}
+            tree: dict[str, set[str]] = {}
+            for c in categories.values():
+                name = (c.get("name") or "").strip()
+                if name:
+                    tree.setdefault(name, set())
+            for s in subcats.values():
+                name = (s.get("name") or "").strip()
+                parent = s.get("parent")
+                if not name or parent is None:
+                    continue
+                try:
+                    cat = categories.get(int(parent))
+                except (TypeError, ValueError):
+                    cat = None
+                if not cat:
+                    continue
+                cat_name = (cat.get("name") or "").strip()
+                if cat_name:
+                    tree.setdefault(cat_name, set()).add(name)
+            if tree:
+                payload = {c: sorted(subs) for c, subs in sorted(tree.items())}
+                self.library.set_meta("radiodj_subcategory_tree", json.dumps(payload))
+        except Exception:
+            pass
+
     def _sync_incremental(self) -> None:
         """Check RadioDJ for new or changed songs using date_added/date_modified."""
         if self.reader is None or self._incremental_epoch is None:
@@ -354,6 +384,7 @@ class Controller:
                 return
             if added or changed:
                 self._invalidate_pool()
+                self._save_radiodj_tree(snapshot)
                 msg = f"Realtime update: {added} new, {changed} changed."
                 if selected:
                     msg = f"Realtime update ({', '.join(selected)}): {added} new, {changed} changed."
@@ -380,6 +411,7 @@ class Controller:
                 self._emit("sync", f"RadioDJ read failed: {exc}")
                 return
             all_songs = snapshot["songs"]
+            self._save_radiodj_tree(snapshot)
             # remember all RadioDJ category names so the settings window can list them even after filtering
             try:
                 cat_names = sorted({(c.get("name") or "").strip() for c in (snapshot.get("categories") or {}).values()
@@ -402,6 +434,7 @@ class Controller:
                 return
             self._invalidate_pool()
             self._incremental_error = None
+            self._save_radiodj_tree(snapshot)
             now_epoch = snapshot.get("now_epoch")
             if now_epoch is not None:
                 self._incremental_epoch = float(now_epoch)
@@ -1597,31 +1630,44 @@ class App:
         srow.grid(row=4, column=0, columnspan=2, sticky="ew")
         ttk.Label(srow, text="Library", style="Head.TLabel").pack(side="left")
         self.search_var = tk.StringVar()
-        ent = ttk.Entry(srow, textvariable=self.search_var, width=34)
-        ent.pack(side="left", padx=(8, 6))
+        ent = ttk.Entry(srow, textvariable=self.search_var, width=24)
+        ent.pack(side="left", fill="x", expand=True, padx=(8, 6))
         ent.bind("<KeyRelease>", lambda e: self._schedule_library_view(180))
+        ttk.Button(srow, text="Add to queue", style="Accent.TButton", command=self._add_selected_library).pack(side="right")
+        frow = ttk.Frame(f, style="Panel.TFrame")
+        frow.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        frow.columnconfigure(1, weight=1)
+        frow.columnconfigure(3, weight=1)
+        ttk.Label(frow, text="Category", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
         self.cat_filter_var = tk.StringVar(value="All categories")
-        self.cat_filter = ttk.Combobox(srow, textvariable=self.cat_filter_var, state="readonly", width=18)
-        self.cat_filter.pack(side="left", padx=(0, 4))
+        self.cat_filter = ttk.Combobox(frow, textvariable=self.cat_filter_var, state="readonly", width=12)
+        self.cat_filter.grid(row=0, column=1, sticky="ew", padx=(6, 10))
         self.cat_filter.bind("<<ComboboxSelected>>", self._on_cat_filter_changed)
+        ttk.Label(frow, text="Subcategory", style="Muted.TLabel").grid(row=0, column=2, sticky="w")
         self.subcat_filter_var = tk.StringVar(value="All subcategories")
-        self.subcat_filter = ttk.Combobox(srow, textvariable=self.subcat_filter_var, state="readonly", width=18)
-        self.subcat_filter.pack(side="left", padx=(0, 6))
+        self.subcat_filter = ttk.Combobox(frow, textvariable=self.subcat_filter_var, state="readonly", width=12)
+        self.subcat_filter.grid(row=0, column=3, sticky="ew", padx=(6, 0))
         self.subcat_filter.bind("<<ComboboxSelected>>", lambda e: self._load_library_view())
-        ttk.Button(srow, text="Add to queue", style="Accent.TButton", command=self._add_selected_library).pack(side="left")
+        self._lib_sort = ("artist", False)
+        self._lib_head_names = {"title": "Title", "artist": "Artist",
+                                "cat": "Category / Subcategory / Genre", "bpm": "BPM", "key": "Key"}
+        self._lib_col_widths = {"title": 210, "artist": 140, "cat": 200, "bpm": 52, "key": 48}
         self.lib_tree = ttk.Treeview(f, columns=("title", "artist", "cat", "bpm", "key"), show="headings", height=7)
-        for c, t, w in (("title", "Title", 230), ("artist", "Artist", 150), ("cat", "Category / Genre", 180), ("bpm", "BPM", 56), ("key", "Key", 56)):
-            self.lib_tree.heading(c, text=t, anchor="w")
-            self.lib_tree.column(c, width=w, anchor="w", stretch=(c in ("title", "artist", "cat")))
-        self.lib_tree.grid(row=5, column=0, sticky="nsew", pady=(6, 0))
+        for c in ("title", "artist", "cat", "bpm", "key"):
+            self.lib_tree.heading(c, text=self._lib_head_names[c], anchor="w",
+                                  command=lambda col=c: self._sort_library(col))
+            self.lib_tree.column(c, width=self._lib_col_widths[c], anchor="w",
+                                 stretch=(c in ("title", "artist", "cat")))
+        self.lib_tree.grid(row=6, column=0, sticky="nsew", pady=(6, 0))
         self.lib_tree.bind("<Double-1>", lambda e: self._add_selected_library())
         self.lib_tree.bind("<Button-1>", lambda e: self._mark_cue_source("library"), add="+")
         self.lib_tree.bind("<<TreeviewSelect>>", lambda e: self._on_cue_select("library"))
         lsb = ttk.Scrollbar(f, orient="vertical", command=self.lib_tree.yview)
-        lsb.grid(row=5, column=1, sticky="ns", pady=(6, 0))
+        lsb.grid(row=6, column=1, sticky="ns", pady=(6, 0))
         self.lib_tree.configure(yscrollcommand=lsb.set)
         self.lib_count_var = tk.StringVar(value="Loading library...")
-        ttk.Label(f, textvariable=self.lib_count_var, style="Muted.TLabel").grid(row=6, column=0, sticky="w", pady=(4, 0))
+        ttk.Label(f, textvariable=self.lib_count_var, style="Muted.TLabel").grid(row=7, column=0, sticky="w", pady=(4, 0))
+        self._update_library_headings()
 
     def _build_transition(self, parent) -> None:
         f = ttk.Frame(parent, style="Panel.TFrame", padding=16)
@@ -2720,16 +2766,35 @@ class App:
         else:
             self._load_library_view()
 
+    def _update_library_headings(self) -> None:
+        sort_col, desc = self._lib_sort
+        for c, base in self._lib_head_names.items():
+            mark = (" ▼" if desc else " ▲") if c == sort_col else ""
+            self.lib_tree.heading(c, text=base + mark)
+
+    def _sort_library(self, col: str) -> None:
+        """Sort the library by the clicked heading; click again to flip the order."""
+        if col not in self._lib_head_names:
+            return
+        cur_col, cur_desc = self._lib_sort
+        if col == cur_col:
+            self._lib_sort = (col, not cur_desc)
+        else:
+            self._lib_sort = (col, False)
+        self._update_library_headings()
+        self._load_library_view()
+
     def _load_library_view(self) -> None:
         """Ask a background worker for only the first 400 matching rows."""
         self._lib_after_id = None
         query = self.search_var.get()
         category = self.cat_filter_var.get()
         subcategory = self.subcat_filter_var.get()
+        sort_col, desc = getattr(self, "_lib_sort", ("artist", False))
         with self._lib_state_lock:
             self._lib_generation += 1
             gen = self._lib_generation
-            self._lib_request = (gen, query, category, subcategory)
+            self._lib_request = (gen, query, category, subcategory, sort_col, desc)
             if self._lib_busy:
                 return
             self._lib_busy = True
@@ -2743,15 +2808,17 @@ class App:
                 if req is None:
                     self._lib_busy = False
                     return
-            gen, query, category, subcategory = req
+            gen, query, category, subcategory, sort_col, desc = req
             try:
-                data = self.ctl.library.library_page(query, category, subcategory, limit=400)
+                data = self.ctl.library.library_page(query, category, subcategory, limit=400,
+                                                     sort=sort_col, desc=desc)
             except Exception as exc:
                 data = {"error": str(exc)}
-            self.ctl._emit("library_rows", (gen, query, category, subcategory, data))  # noqa: SLF001
+            self.ctl._emit("library_rows",  # noqa: SLF001
+                           (gen, query, category, subcategory, sort_col, desc, data))
 
     def _apply_library_rows(self, data) -> None:
-        gen, query, category, subcategory, payload = data
+        gen, query, category, subcategory, sort_col, desc, payload = data
         if gen != self._lib_generation:
             return
         if payload.get("error"):

@@ -8,6 +8,7 @@ never hold a shared lock while SQLite reads 90,000 songs.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -18,6 +19,13 @@ from .config import DB_FILE, DATA_DIR
 
 def track_key(track_id: int, path: str) -> str:
     return f"{track_id}|{path}"
+
+
+def _unicode_nocase(a: str | None, b: str | None) -> int:
+    """Case-insensitive sort that also folds accented letters (Måneskin, MØ)."""
+    la = (a or "").lower()
+    lb = (b or "").lower()
+    return (la > lb) - (la < lb)
 
 
 class Library:
@@ -36,6 +44,7 @@ class Library:
         conn = sqlite3.connect(DB_FILE, timeout=10.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
+        conn.create_collation("UNICODE_NOCASE", _unicode_nocase)
         with self._conns_lock:
             self._conns.append((threading.current_thread(), conn))
         return conn
@@ -195,8 +204,36 @@ class Library:
         conn = self._conn_for_thread()
         return [dict(r) for r in conn.execute(q).fetchall()]
 
+    def radiodj_subcategory_tree(self) -> dict[str, list[str]]:
+        """Category -> subcategory names saved from the RadioDJ parent ids."""
+        raw = self.get_meta("radiodj_subcategory_tree")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        out: dict[str, list[str]] = {}
+        for cat, subs in data.items():
+            if isinstance(subs, list):
+                out[str(cat)] = sorted({str(s).strip() for s in subs if str(s).strip()})
+        return out
+
+    _LIB_SORT = {
+        "title": ("t.title COLLATE UNICODE_NOCASE",),
+        "artist": ("t.artist COLLATE UNICODE_NOCASE",),
+        "cat": ("COALESCE(t.category,'') COLLATE UNICODE_NOCASE",
+                "COALESCE(t.subcategory,'') COLLATE UNICODE_NOCASE",
+                "COALESCE(t.genre,'') COLLATE UNICODE_NOCASE"),
+        "bpm": ("COALESCE(a.bpm, t.radiodj_bpm)",),
+        "key": ("a.key COLLATE UNICODE_NOCASE",),
+    }
+
     def library_page(self, query: str = "", category: str = "All categories",
-                     subcategory: str = "All subcategories", limit: int = 400) -> dict:
+                     subcategory: str = "All subcategories", limit: int = 400,
+                     sort: str = "artist", desc: bool = False) -> dict:
         """Return only the rows needed for the library view (bounded by limit)."""
         conn = self._conn_for_thread()
         total = int(conn.execute(
@@ -208,10 +245,10 @@ class Library:
         ).fetchall()]
         if category and category != "All categories" and category not in cats:
             category = "All categories"
-        where = ["absent=0", "enabled=1"]
+        where = ["t.absent=0", "t.enabled=1"]
         params: list[Any] = []
         if category and category != "All categories":
-            where.append("COALESCE(NULLIF(TRIM(category),''),'Uncategorised') = ?")
+            where.append("COALESCE(NULLIF(TRIM(t.category),''),'Uncategorised') = ?")
             params.append(category)
         # Subcategory list follows the selected category.
         sub_where = ["absent=0", "enabled=1", "COALESCE(NULLIF(TRIM(subcategory),''),'') <> ''"]
@@ -219,52 +256,66 @@ class Library:
         if category and category != "All categories":
             sub_where.append("COALESCE(NULLIF(TRIM(category),''),'Uncategorised') = ?")
             sub_params.append(category)
-        subcats = [r[0] for r in conn.execute(
-            "SELECT DISTINCT TRIM(subcategory) AS s FROM tracks WHERE " + " AND ".join(sub_where) +
-            " ORDER BY s", sub_params
-        ).fetchall()]
+        sub_set = {r[0] for r in conn.execute(
+            "SELECT DISTINCT TRIM(subcategory) AS s FROM tracks WHERE " + " AND ".join(sub_where),
+            sub_params
+        ).fetchall()}
+        # Add subcategories that RadioDJ lists under the parent category id,
+        # even when they have no songs in the cache yet.
+        tree = self.radiodj_subcategory_tree()
+        if category and category != "All categories":
+            sub_set.update(tree.get(category, []))
+        elif category == "All categories":
+            for cat in cats:
+                sub_set.update(tree.get(cat, []))
+        subcats = sorted(s for s in sub_set if s)
         if subcategory and subcategory != "All subcategories" and subcategory not in subcats:
             subcategory = "All subcategories"
         if subcategory and subcategory != "All subcategories":
-            where.append("TRIM(COALESCE(subcategory,'')) = ?")
+            where.append("TRIM(COALESCE(t.subcategory,'')) = ?")
             params.append(subcategory)
         q = (query or "").strip().lower()
         if q:
             like = f"%{q}%"
             where.append(
-                "(LOWER(COALESCE(artist,'')) LIKE ? OR LOWER(COALESCE(title,'')) LIKE ? "
-                "OR LOWER(COALESCE(category,'')) LIKE ? OR LOWER(COALESCE(subcategory,'')) LIKE ? "
-                "OR LOWER(COALESCE(genre,'')) LIKE ?)"
+                "(LOWER(COALESCE(t.artist,'')) LIKE ? OR LOWER(COALESCE(t.title,'')) LIKE ? "
+                "OR LOWER(COALESCE(t.category,'')) LIKE ? OR LOWER(COALESCE(t.subcategory,'')) LIKE ? "
+                "OR LOWER(COALESCE(t.genre,'')) LIKE ?)"
             )
             params.extend([like] * 5)
+        if sort not in self._LIB_SORT:
+            sort = "artist"
+        order: list[str] = []
+        direction = "DESC" if desc else "ASC"
+        if sort == "bpm":
+            order.append("(COALESCE(a.bpm, t.radiodj_bpm) IS NULL)")
+        for term in self._LIB_SORT[sort]:
+            order.append(f"{term} {direction}")
+        order.append("t.title COLLATE UNICODE_NOCASE ASC")
+        order.append("t.id ASC")
         sql = (
-            "SELECT id,title,artist,path,category,subcategory,genre,radiodj_bpm FROM tracks "
+            "SELECT t.id AS id,t.title AS title,t.artist AS artist,t.path AS path,"
+            "t.category AS category,t.subcategory AS subcategory,t.genre AS genre,"
+            "t.radiodj_bpm AS radiodj_bpm,a.bpm AS analysis_bpm,a.key AS analysis_key "
+            "FROM tracks t LEFT JOIN analysis a ON a.track_key = "
+            "(CAST(t.id AS TEXT) || '|' || COALESCE(t.path,'')) "
             "WHERE " + " AND ".join(where) +
-            " ORDER BY artist COLLATE NOCASE, title COLLATE NOCASE LIMIT ?"
+            " ORDER BY " + ", ".join(order) + " LIMIT ?"
         )
         rows = conn.execute(sql, (*params, int(limit))).fetchall()
-        analyses: dict[str, dict] = {}
-        if rows:
-            ids = [r["id"] for r in rows]
-            marks = ",".join("?" * len(ids))
-            for a in conn.execute(
-                f"SELECT track_key,bpm,key FROM analysis WHERE track_id IN ({marks})", ids
-            ).fetchall():
-                analyses[a["track_key"]] = {"bpm": a["bpm"], "key": a["key"]}
         out = []
         for r in rows:
-            key = track_key(r["id"], r["path"] or "")
-            an = analyses.get(key) or {}
-            bpm = an.get("bpm") or r["radiodj_bpm"] or None
+            bpm = r["analysis_bpm"] or r["radiodj_bpm"] or None
             out.append({
                 "id": r["id"],
                 "title": r["title"] or "",
                 "artist": r["artist"] or "",
                 "cat": " / ".join(x for x in (r["category"], r["subcategory"], r["genre"]) if x),
                 "bpm": bpm,
-                "key": an.get("key") or "",
+                "key": r["analysis_key"] or "",
             })
-        return {"rows": out, "categories": cats, "subcategories": subcats, "total": total}
+        return {"rows": out, "categories": cats, "subcategories": subcats, "total": total,
+                "sort": sort, "desc": bool(desc)}
 
     def category_tree(self) -> dict[str, list[str]]:
         """Map each category name to its sorted subcategory names (for pickers)."""

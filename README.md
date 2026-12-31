@@ -20,11 +20,12 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.1.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.2.exe`.
 
 ## Library, queue and station IDs
 
-- The library view has a category box and a subcategory box. The subcategory list follows the selected category.
+- The library view has a Category box and a Subcategory box on their own row. The subcategory list follows the selected category, using the RadioDJ category and subcategory parent ids. For example, choosing "Music SELECT" shows "2021 & Up" and its other subcategories.
+- Click a library column heading (Title, Artist, Category / Subcategory / Genre, BPM, Key) to sort the whole library view in ascending order. Click the same heading again to sort in descending order. The arrow shows the current direction.
 - "RadioDJ + AI settings" has "Queue fill selection": pick one or more categories and subcategories for Fill queue now and auto fill. Empty selection = all.
 - "Generate queue..." has the same category and subcategory lists for that build.
 - "AI DJ voice lines" can be turned off in the top bar, in settings, or in "Generate queue...". Music transitions and effects still play without the spoken DJ.
