@@ -412,6 +412,30 @@ def _strip_parenthetical(text: str) -> str:
     return text
 
 
+# Common music title and artist abbreviations, expanded to spoken words for the voice.
+_ABBREV_RULES = (
+    (re.compile(r"(?<!\w)w/o(?!\w)", re.I), "without"),
+    (re.compile(r"(?<!\w)w/(?!\w)", re.I), "with"),
+    (re.compile(r"(?<!\w)(?:ft\.?|feat\.?|f/)(?!\w)", re.I), "featuring"),
+    (re.compile(r"(?<!\w)vs\.?(?!\w)", re.I), "versus"),
+    (re.compile(r"(?<!\w)rmx(?!\w)", re.I), "remix"),
+    (re.compile(r"(?<!\w)prod\.\s+by(?!\w)", re.I), "produced by"),
+    (re.compile(r"(?<!\w)vol\.?(?=\s*\d)", re.I), "Volume"),
+    (re.compile(r"(?<!\w)pt\.?(?=\s*\d)", re.I), "Part"),
+    (re.compile(r"(?<!\w)no\.(?=\s*\d)", re.I), "Number"),
+    (re.compile(r"(?<!\w)inst\.(?!\w)", re.I), "instrumental"),
+    (re.compile(r"\s*&\s*"), " and "),
+)
+
+
+def _speak(text: str) -> str:
+    """Clean a name for speech and expand abbreviations such as ft./feat. to 'featuring'."""
+    out = _clean(text)
+    for pattern, repl in _ABBREV_RULES:
+        out = pattern.sub(repl, out)
+    return _clean(out)
+
+
 # Ways to join the artist and the song title in a line. One is picked at random
 # for each line, so the pair phrasing changes from line to line.
 PAIR_VARIANTS_EN = (
@@ -445,8 +469,8 @@ def template_line_ex(artist: str, title: str, light: bool = False, rng: random.R
     """
     filipino = str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog")
     vibe = str(vibe or "").strip().lower()
-    artist = _strip_parenthetical(_clean(artist)) or ("paborito mong artist" if filipino else "your favourite artist")
-    title = _strip_parenthetical(_clean(title)) or ("itong kanta" if filipino else "this track")
+    artist = _strip_parenthetical(_speak(artist)) or ("paborito mong artist" if filipino else "your favourite artist")
+    title = _strip_parenthetical(_speak(title)) or ("itong kanta" if filipino else "this track")
     rng = rng or random
     mood_pool = None
     if vibe == "energy":
@@ -500,9 +524,9 @@ def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, 
     """Ask a local Ollama model for a short DJ line. Returns None on any failure."""
     if not url or not model:
         return None
-    artist = _strip_parenthetical(_clean(artist)) or "your favourite artist"
-    title = _strip_parenthetical(_clean(title)) or "this track"
-    next_title = _strip_parenthetical(_clean(next_title)) or "this track"
+    artist = _strip_parenthetical(_speak(artist)) or "your favourite artist"
+    title = _strip_parenthetical(_speak(title)) or "this track"
+    next_title = _strip_parenthetical(_speak(next_title)) or "this track"
     filipino_line = str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog")
     language = ("Write the line in Filipino (Tagalog or Taglish), natural for a radio DJ in Naga City, "
                 "not a direct translation. Use a playful Filipino pun (wordplay) on the song title "

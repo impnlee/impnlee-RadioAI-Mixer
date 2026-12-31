@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.19.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.20.exe`.
 
 ## Library, queue and station IDs
 
@@ -53,6 +53,7 @@ All data stays in `data/` next to the app or exe:
 - `data/settings.json` — settings
 - `data/mixer.db` — local library cache and play log
 - `data/tts/` — Kokoro and Piper voice models. This includes the Piper Filipino voice `tl_PH-filipino-medium` (language tl_PH, medium quality, male). It comes from `IhorShevchuk/piper-voice-tl-filipino` on Hugging Face and uses the CC BY-NC-SA 4.0 license (no commercial use).
+- DJ lines speak common music abbreviations in full: "ft.", "ft", "feat.", "feat" and "f/" become "featuring"; "&" becomes "and"; "w/" becomes "with"; "w/o" becomes "without"; "vs." becomes "versus"; "RMX" becomes "remix"; "prod. by" becomes "produced by"; "Vol." before a number becomes "Volume"; "Pt." before a number becomes "Part"; "No." before a number becomes "Number"; "Inst." becomes "instrumental". This applies to the spoken line only; the now-playing text and the library keep the original names. Text inside brackets such as "(feat. Guest)" is still dropped from the line.
 - DJ lines: the app writes the line in Filipino (Tagalog) when the chosen voice is a Filipino voice (for example `tl_PH-filipino-medium`). Kokoro and English Piper voices get English lines. In random voice mode each line follows the voice picked for it. In settings you can pick which Kokoro voices and which Piper voices the random pick may use; leave a list empty to use all voices of that engine, and if none of the picked voices are installed, the app falls back to all installed voices. The same lists also apply in Mix mode. If Ollama is used, it is asked for a Filipino line for a Filipino voice.
 - "When the DJ voice plays" in settings has three modes: every song transition (default), by chance (a percent chance for each song), or every X songs (one DJ voice line per X songs). In every mode the voice plays only between two songs. It never plays at a station ID or a pre-ID clip: the ID plays clean, and the line for the next song is prepared during the ID transition. Station ID clips do not use up the "every X songs" count.
 - DJ lines talk about the song that just played, because the voice plays at the transition after the song. English lines say "That was ..." or "You just heard ...". Filipino lines say "Iyon ay ..." or "Narinig ninyo ...". Lines never say "Here is" or "Coming up" about the old song. The way a line names the artist and the title changes at random from line to line. English lines use "artist with title", "title by artist", "artist and title" or "title from artist". Filipino lines use "artist at title", "artist kasama ang title", "title ng artist" or "title mula kay artist".
