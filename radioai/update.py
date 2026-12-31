@@ -319,11 +319,12 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
         if getattr(sys, "frozen", False):
             restart_exe = str(Path(sys.executable).resolve())
     bat = Path(tempfile.gettempdir()) / f"impnlee_radioai_update_{os.getpid()}.bat"
+    folder = installer.parent
     lines = [
         "@echo off",
         "ping -n 3 127.0.0.1 >nul",
         f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS',
-        f'del /f /q "{installer}" >nul 2>&1',
+        f'for %%F in ("{folder}\\*.exe" "{folder}\\*.part") do del /f /q "%%~fF" >nul 2>&1',
     ]
     if restart_exe:
         lines.append(f'start "" "{restart_exe}"')
