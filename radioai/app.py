@@ -11,12 +11,13 @@ import math
 import os
 import queue as pyqueue
 import random
+import sys
 import tempfile
 import threading
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from .ai_dj import (AIDJ, ENGINE_LABELS, KOKORO_VOICES_LIST, cached_line, list_piper_voices,
                     resolve_voice, synthesize, tts_status, voice_path_for)
@@ -28,6 +29,8 @@ from .engine import Engine, default_output_index, list_output_devices
 from .library import Library, track_key
 from .radiodj import RadioDJError, RadioDJReader
 from .selector import build_queue, load_pool, norm_title, parse_request, pick_next, track_length
+from .update import RELEASES_PAGE, check_latest, download as download_update, launch_installer, updates_dir
+from . import __version__
 
 # ---- colours (dark radio/DJ look) ----
 BG = "#12141a"
@@ -1255,6 +1258,10 @@ class App:
         self._cue_source: str | None = None
         self._cue_note = ""
         self._cue_note_until = 0.0
+        self._update_info: dict | None = None
+        self._update_checking = False
+        self._update_downloading = False
+        self._update_manual = False
         self._build_style()
         self._build_ui()
         self._refresh_queue()
@@ -1262,6 +1269,8 @@ class App:
         # load the library view in the background after the window is up
         self.root.after(0, self._load_library_view)
         self.root.after(100, self._poll)
+        if self.settings.get("updates", {}).get("auto_check", True):
+            self.root.after(3000, lambda: self._check_updates(manual=False))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ---------- style ----------
@@ -1344,6 +1353,8 @@ class App:
         ttk.Label(top, text="RadioAI Mixer", foreground=ACCENT, font=("Segoe UI Semibold", 14)).pack(side="left")
         ttk.Label(top, text="  X FM Naga", foreground=MUTED).pack(side="left")
         ttk.Button(top, text="RadioDJ + AI settings", command=self._open_settings).pack(side="right", padx=(6, 0))
+        self.update_btn = ttk.Button(top, text="Check updates", command=self._on_update_click)
+        self.update_btn.pack(side="right", padx=(6, 0))
         ttk.Button(top, text="Sync now", command=self.ctl.sync_now).pack(side="right", padx=(6, 0))
         self.voice_var = tk.BooleanVar(value=bool(self.settings["ai"].get("voice_enabled", True)))
         ttk.Checkbutton(top, text="AI voice", variable=self.voice_var, command=self._toggle_voice).pack(side="right", padx=(12, 0))
@@ -1387,6 +1398,7 @@ class App:
         status.pack(fill="x")
         self.status_var = tk.StringVar(value="RadioDJ: not synced yet")
         ttk.Label(status, textvariable=self.status_var, foreground=MUTED).pack(side="left")
+        ttk.Label(status, text=f"v{__version__}", foreground=MUTED).pack(side="right", padx=(0, 12))
         self.sync_info_var = tk.StringVar(value="")
         ttk.Label(status, textvariable=self.sync_info_var, foreground=MUTED).pack(side="left", padx=(18, 0))
         self.queue_info_var = tk.StringVar(value="")
@@ -1600,6 +1612,7 @@ class App:
         save_settings(self.settings)
         self.ctl.engine = Engine(device_index=idx)
         self.ctl._preparing_for = None  # noqa: SLF001
+        self.ctl.close_preview_engine()
         self.ctl.close_cue_engine()
         self.status(self.status_var.get() + f"  |  Output: {label.split('  ', 1)[-1]} @ {self.ctl.engine.sr} Hz")
         if was_playing:
@@ -1840,6 +1853,13 @@ class App:
                         variable=autostart_var).pack(anchor="w", padx=16, pady=(4, 0))
         ttk.Label(page, text=f"Startup command: {startup_command()}",
                   foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(2, 0))
+        ttk.Label(page, text="Updates", foreground=ACCENT,
+                  font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
+        auto_update_var = tk.BooleanVar(value=bool(self.settings.get("updates", {}).get("auto_check", True)))
+        ttk.Checkbutton(page, text="Check GitHub for updates when the app starts",
+                        variable=auto_update_var).pack(anchor="w", padx=16, pady=(4, 0))
+        ttk.Label(page, text=f"Version {__version__}. The installer updates the app in its current folder.",
+                  foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(2, 0))
 
         status = tk.StringVar(value="")
         ttk.Label(win, textvariable=status, foreground=ACCENT_2, wraplength=480).pack(side="bottom", anchor="w", padx=16, pady=(4, 0))
@@ -1991,6 +2011,7 @@ class App:
                                   "fade_strength": percent("fade_strength", 100, 0, 200),
                                   "dynamic_fades": bool(dyn_fade_var.get())})
             new["start_with_windows"] = bool(autostart_var.get())
+            new.setdefault("updates", {})["auto_check"] = bool(auto_update_var.get())
             new["radiodj"].update({"host": vars_["host"].get().strip(),
                                    "port": port,
                                    "database": vars_["database"].get().strip(),
@@ -2536,9 +2557,9 @@ class App:
     def _refresh_queue(self) -> None:
         sel = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
-        analyses = self.ctl.library.analysis_map()
         with self.ctl.lock:
             q = list(self.ctl.queue)
+        analyses = self.ctl.library.analysis_map_for([t["id"] for t in q])
         for i, t in enumerate(q):
             key = track_key(t["id"], t.get("path") or "")
             an = analyses.get(key)
@@ -2562,7 +2583,7 @@ class App:
     def _refresh_status_info(self) -> None:
         with self.ctl.lock:
             q = list(self.ctl.queue)
-        analyses = self.ctl.library.analysis_map()
+        analyses = self.ctl.library.analysis_map_for([t["id"] for t in q])
         total = sum(track_length(t, analyses.get(track_key(t["id"], t.get("path") or ""))) for t in q)
         n = self.ctl.analysis.queue_size()
         if n == 0:
@@ -2683,6 +2704,18 @@ class App:
                     state["win"].after(700, state["win"].destroy)
             except tk.TclError:
                 pass
+        elif kind == "update_checked":
+            self._handle_update_checked(data)
+        elif kind == "update_progress":
+            self.ticker_var.set(f"Downloading update... {int(data)}%")
+        elif kind == "update_ready":
+            self._update_downloading = False
+            self._install_update(str(data))
+        elif kind == "update_failed":
+            self._update_downloading = False
+            self.update_btn.configure(text="Check updates", state="normal")
+            self.ticker_var.set(f"Update download failed: {data}")
+            messagebox.showerror("Install update", f"Download failed.\n\n{data}\n\nYou can download it from {RELEASES_PAGE}", parent=self.root)
         elif kind == "error":
             self.ticker_var.set(str(data))
         elif kind == "analysis_status":
@@ -2788,6 +2821,102 @@ class App:
         peak = min(1.0, snap.get("peak") or 0)
         c.create_rectangle(0, 38, w, 42, fill=PANEL_2, outline="")
         c.create_rectangle(0, 38, int(w * peak), 42, fill=GOOD if peak < 0.9 else BAD, outline="")
+
+    # ---------- updates ----------
+    def _check_updates(self, manual: bool = False) -> None:
+        if self._update_checking or self._update_downloading:
+            return
+        self._update_checking = True
+        self._update_manual = bool(manual)
+        if manual:
+            self.update_btn.configure(text="Checking...", state="disabled")
+            self.ticker_var.set("Checking GitHub for the latest version...")
+
+        def job() -> None:
+            info = check_latest()
+            self.ui_events.put(("update_checked", info))
+
+        threading.Thread(target=job, name="update-check", daemon=True).start()
+
+    def _on_update_click(self) -> None:
+        info = self._update_info
+        if info and info.get("newer") and info.get("asset_url"):
+            self._ask_install_update(info)
+            return
+        self._check_updates(manual=True)
+
+    def _handle_update_checked(self, info: dict) -> None:
+        self._update_checking = False
+        manual = self._update_manual
+        self._update_manual = False
+        if not info.get("ok"):
+            self.update_btn.configure(text="Check updates", state="normal")
+            if manual:
+                messagebox.showinfo("Check updates", f"Could not check for updates.\n\n{info.get('error', '')}\n\nRelease page: {RELEASES_PAGE}", parent=self.root)
+            return
+        if info.get("newer") and info.get("asset_url"):
+            self._update_info = info
+            self.update_btn.configure(text=f"Install update v{info.get('version')}", state="normal")
+            self.ticker_var.set(f"Update available: v{info.get('version')} (you have v{__version__}). Press Install update.")
+            if manual:
+                self._ask_install_update(info)
+            return
+        self._update_info = None
+        self.update_btn.configure(text="Check updates", state="normal")
+        if manual:
+            messagebox.showinfo("Check updates", f"You have the latest version (v{__version__}).", parent=self.root)
+
+    def _ask_install_update(self, info: dict) -> None:
+        if self._update_downloading:
+            return
+        name = info.get("asset_name") or "the installer"
+        notes = (info.get("notes") or "").strip()
+        if len(notes) > 500:
+            notes = notes[:500] + "..."
+        text = (f"A new version is available: v{info.get('version')} (you have v{__version__}).\n\n"
+                f"Download and install now?\n{name}\n\n"
+                "The app will close, install, then start again. Windows may ask for admin rights.")
+        if notes:
+            text += f"\n\nWhat is new:\n{notes}"
+        if not messagebox.askyesno("Install update", text, parent=self.root):
+            return
+        self._start_update_download(info)
+
+    def _start_update_download(self, info: dict) -> None:
+        self._update_downloading = True
+        self.update_btn.configure(text="Downloading...", state="disabled")
+        self.ticker_var.set(f"Downloading update v{info.get('version')}...")
+        dest = updates_dir() / (info.get("asset_name") or "update-setup.exe")
+        url = info["asset_url"]
+
+        def job() -> None:
+            last = [-1]
+
+            def progress(done: int, total: int) -> None:
+                if total <= 0:
+                    return
+                pct = int(done * 100 / total)
+                if pct >= last[0] + 5 or pct == 100:
+                    last[0] = pct
+                    self.ui_events.put(("update_progress", pct))
+
+            try:
+                path = download_update(url, dest, progress=progress)
+                self.ui_events.put(("update_ready", str(path)))
+            except Exception as exc:
+                self.ui_events.put(("update_failed", str(exc)))
+
+        threading.Thread(target=job, name="update-download", daemon=True).start()
+
+    def _install_update(self, installer_path: str) -> None:
+        restart_exe = str(Path(sys.executable).resolve()) if getattr(sys, "frozen", False) else None
+        if not launch_installer(installer_path, restart_exe=restart_exe):
+            self._update_downloading = False
+            self.update_btn.configure(text="Check updates", state="normal")
+            messagebox.showerror("Install update", f"Could not start the installer:\n{installer_path}", parent=self.root)
+            return
+        self.ticker_var.set("Installing update. The app closes now and starts again after setup.")
+        self.root.after(300, self._on_close)
 
     def status(self, text: str) -> None:
         self.status_var.set(text)

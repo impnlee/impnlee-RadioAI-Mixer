@@ -280,6 +280,8 @@ class Engine:
             self.mix_at_frame = None
             self.voice_active = False
             self.voice_buf = None
+            self.voice_pos = 0
+            self.voice_delay_frames = 0
             self.riser_buf = None
             self.riser_start_frame = None
 

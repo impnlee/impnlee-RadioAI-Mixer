@@ -91,9 +91,13 @@ def _check() -> int:
     info = {}
     base_ok = True
     try:
-        from radioai.config import APP_DIR, DATA_DIR, DB_FILE, SETTINGS_FILE
+        from radioai.config import APP_DIR, DATA_DIR, DB_FILE, RESOURCE_DIR, SETTINGS_FILE
+        from radioai import __version__
         info.update({
+            "version": __version__,
             "frozen": bool(getattr(sys, "frozen", False)),
+            "assets_ok": all((RESOURCE_DIR / "assets" / name).exists()
+                             for name in ("impnlee-mark-40.png", "impnlee-wordmark.png", "impnlee.ico", "impnlee-mark.png")),
             "app_dir": str(APP_DIR),
             "data_dir": str(DATA_DIR),
             "settings": str(SETTINGS_FILE),

@@ -47,14 +47,14 @@ def find_tool(name: str) -> str:
                     return cand
         except Exception:
             continue
-    raise RuntimeError(f"{name} was not found. Install ffmpeg and make sure it is on PATH.")
+    raise RuntimeError(f"{name} was not found. Put {name}.exe in the ffmpeg/bin folder next to the app, or install ffmpeg on PATH.")
 
 
-def _run_ffmpeg(args: list[str]) -> bytes:
+def _run_ffmpeg(args: list[str], timeout: float = 180.0) -> bytes:
     proc = subprocess.run(
         [find_tool("ffmpeg"), "-v", "error", *args],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        creationflags=FFMPEG_FLAGS,
+        creationflags=FFMPEG_FLAGS, timeout=timeout,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip()[:300])
@@ -193,7 +193,8 @@ def _estimate_key(x: np.ndarray, sr: int) -> tuple[str, float]:
     for root in range(12):
         scores.append((float(np.corrcoef(chroma, np.roll(MAJOR, root))[0, 1]), f"{KEY_NAMES[root]}maj"))
         scores.append((float(np.corrcoef(chroma, np.roll(MINOR, root))[0, 1]), f"{KEY_NAMES[root]}min"))
-    scores.sort(reverse=True)
+    scores = [(0.0 if math.isnan(s) else s, name) for s, name in scores]
+    scores.sort(key=lambda item: item[0], reverse=True)
     best_score, name = scores[0]
     second = scores[1][0] if len(scores) > 1 else 0.0
     conf = float(np.clip((best_score - second) * 4.0 + 0.4, 0.0, 1.0))

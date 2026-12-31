@@ -300,6 +300,16 @@ class Library:
         conn = self._conn_for_thread()
         return {r["track_key"]: dict(r) for r in conn.execute("SELECT * FROM analysis")}
 
+    def analysis_map_for(self, track_ids: Iterable[int]) -> dict[str, dict]:
+        """Analysis rows only for the given track ids (keeps queue refresh light)."""
+        ids = [int(i) for i in dict.fromkeys(track_ids)]
+        if not ids:
+            return {}
+        conn = self._conn_for_thread()
+        marks = ",".join("?" * len(ids))
+        rows = conn.execute(f"SELECT * FROM analysis WHERE track_id IN ({marks})", ids).fetchall()
+        return {r["track_key"]: dict(r) for r in rows}
+
     # ---- tags ----
     def save_tags(self, key: str, genre: str, mood: str, language: str) -> None:
         with self._write_lock:

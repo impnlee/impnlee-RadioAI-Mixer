@@ -198,7 +198,7 @@ def load_pool(library) -> dict:
     tags = library.tags_map()
     items = []
     for tr in library.all_tracks():
-        key = track_key(tr["id"], tr["path"]) if tr.get("path") is not None else ""
+        key = track_key(tr["id"], tr.get("path") or "")
         items.append((tr, analyses.get(key), tags.get(key), key,
                       (tr.get("artist") or "").strip().lower(), norm_title(tr.get("title") or "")))
     return {"items": items, "analyses": analyses, "played": library.recent_plays(limit=1000)}

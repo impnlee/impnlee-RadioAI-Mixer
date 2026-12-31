@@ -20,7 +20,16 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.1.0.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.0.exe`.
+
+## Updates
+
+The app checks the latest GitHub release of `impnlee/impnlee-RadioAI-Mixer` when it starts.
+If a newer version is out, the top bar button changes to "Install update vX".
+Press it to download the new installer, install it, and start the app again.
+Windows asks for admin rights during the install.
+The update installs into the folder where the app is installed now.
+You can turn the startup check off in "RadioDJ + AI settings", or check by hand with "Check updates".
 
 ## Data folder
 
@@ -29,6 +38,7 @@ All data stays in `data/` next to the app or exe:
 - `data/mixer.db` — local library cache and play log
 - `data/tts/` — Kokoro and Piper voice models
 - `data/ai/` and `data/voice/` — DJ line and voice caches
+- `data/updates/` — downloaded installer while an update installs
 
 ## Run from source
 

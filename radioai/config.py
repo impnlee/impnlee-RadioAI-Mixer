@@ -22,6 +22,7 @@ DB_FILE = DATA_DIR / "mixer.db"
 
 DEFAULTS = {
     "start_with_windows": False,   # add this app to the Windows sign-in startup list
+    "updates": {"auto_check": True},  # check GitHub releases for a newer version at startup
     "radiodj": {
         "host": "127.0.0.1",
         "port": 3306,
