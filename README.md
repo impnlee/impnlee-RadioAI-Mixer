@@ -7,6 +7,21 @@ DJ voices come from Kokoro and Piper (offline, CPU only).
 
 The window title and the exe name use the impnlee logo and wordmark from impnlee.com.
 
+## Installer
+
+The installer puts the app in `C:\impnlee RadioAI Mixer` by default (the root of the system drive).
+You can change this folder in the setup window.
+The installer includes the app exe, ffmpeg, the TTS voice models, a Start Menu shortcut and an uninstall entry.
+It does not include your settings or your library cache.
+
+To make the installer, install Inno Setup 6 and build the exe first, then run:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
+```
+
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.1.0.exe`.
+
 ## Data folder
 
 All data stays in `data/` next to the app or exe:
@@ -18,6 +33,7 @@ All data stays in `data/` next to the app or exe:
 ## Run from source
 
 You need Python 3.14 on 64-bit Windows and Tkinter (included with the standard Python installer).
+The versions in `requirements.txt` are pinned to the versions used for the release.
 
 ```bash
 py -m pip install -r requirements.txt
@@ -44,10 +60,10 @@ The app finds this folder by itself; you do not need to add ffmpeg to PATH.
 
 ## Build the exe
 
-Install PyInstaller first:
+Install the pinned build tool first:
 
 ```bash
-py -m pip install pyinstaller
+py -m pip install pyinstaller==6.22.3
 ```
 
 Build from the project folder with the PowerShell script:
