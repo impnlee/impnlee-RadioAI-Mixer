@@ -1,3 +1,3 @@
 """impnlee RadioAI Mixer - radio automation and AutoMix style DJ mixing for RadioDJ libraries."""
 
-__version__ = "0.2.4"
+__version__ = "0.2.5"

@@ -333,7 +333,8 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
         flags = 0
         if os.name == "nt":
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-        subprocess.Popen(["cmd.exe", "/c", str(bat)], creationflags=flags, close_fds=True)
+        subprocess.Popen(["cmd.exe", "/c", str(bat)], creationflags=flags, close_fds=True,
+                         env=_helper_env())
         return True
     except Exception:
         try:
@@ -341,6 +342,21 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
         except OSError:
             pass
         return False
+
+
+def _helper_env() -> dict:
+    """Environment for the update helper and the restarted app.
+
+    A frozen onefile app runs as a child of the PyInstaller bootloader and has
+    _PYI_* variables that point at its own unpacked temp folder. If the helper
+    passes them on, the restarted exe thinks it is already unpacked and hangs
+    without a window. Remove them so the restarted app extracts and starts.
+    """
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith("_PYI") or key == "_MEIPASS2":
+            env.pop(key, None)
+    return env
 
 
 def updates_dir() -> Path:
