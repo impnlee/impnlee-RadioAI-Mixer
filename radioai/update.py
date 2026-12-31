@@ -325,24 +325,19 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
     lines = [
         "@echo off",
         "ping -n 3 127.0.0.1 >nul",
-        "rem Wait up to 10 s for the app to close by itself, then kill it. A",
-        "rem PyInstaller parent process has no window, so setup cannot close it.",
-        "for /l %%I in (1,1,10) do (",
-        f'  tasklist /FI "IMAGENAME eq {exe_name}" /NH 2>nul | find /I "{exe_name}" >nul',
-        "  if errorlevel 1 goto run",
-        "  ping -n 2 127.0.0.1 >nul",
-        ")",
-        f'taskkill /F /T /IM "{exe_name}" >nul 2>&1',
+        "rem Close the app and its windowless PyInstaller parent. Setup cannot",
+        "rem close that parent, so it would abort without this step.",
+        f'%SystemRoot%\\System32\\taskkill.exe /F /T /IM "{exe_name}" >nul 2>&1',
         "ping -n 2 127.0.0.1 >nul",
-        ":run",
         f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS',
-        f'echo %date% %time% setup exit code %ERRORLEVEL%>>"{log_path}"',
+        f'echo %date% %time% setup exit code %errorlevel% >>"{log_path}"',
         f'for %%F in ("{folder}\\*.exe" "{folder}\\*.part") do del /f /q "%%~fF" >nul 2>&1',
     ]
     if restart_exe:
         lines.append(f'start "" "{restart_exe}"')
     try:
-        bat.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+        # newline="" keeps the CRLF pairs exact; text mode would double the CR.
+        bat.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8", newline="")
         flags = 0
         if os.name == "nt":
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)

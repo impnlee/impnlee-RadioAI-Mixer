@@ -3,7 +3,7 @@
 ; Default install folder: root of the system drive, for example C:\impnlee RadioAI Mixer
 
 #define AppName "impnlee RadioAI Mixer"
-#define AppVersion "0.3.3"
+#define AppVersion "0.3.4"
 #define AppPublisher "impnlee"
 #define AppExe "impnlee RadioAI Mixer.exe"
 
