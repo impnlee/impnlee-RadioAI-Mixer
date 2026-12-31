@@ -304,6 +304,17 @@ def _station_id_filter(settings: dict | None) -> tuple[set[str], set[str]]:
     return cats, subs
 
 
+def _station_id_pre_filter(settings: dict | None) -> set[str]:
+    cfg = (settings or {}).get("station_ids") or {}
+    return _norm_set(cfg.get("pre_subcategories") or [])
+
+
+def _is_pre_id_track(track: dict | None, pre_subs: set[str]) -> bool:
+    if not track or not pre_subs:
+        return False
+    return (track.get("subcategory") or "").strip().lower() in pre_subs
+
+
 def is_station_id_track(track: dict | None, settings: dict | None = None) -> bool:
     """True for station IDs, liners and sweepers, before or after they play.
 
@@ -314,6 +325,8 @@ def is_station_id_track(track: dict | None, settings: dict | None = None) -> boo
     if track.get("song_type") not in (0, None):
         return True
     if track.get("_is_id") or track.get("_added_by") == "id":
+        return True
+    if _is_pre_id_track(track, _station_id_pre_filter(settings)):
         return True
     cats, subs = _station_id_filter(settings)
     if cats or subs:
@@ -327,10 +340,13 @@ def pick_station_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
     cats, subs = _station_id_filter(settings)
     if not cats and not subs:
         return None
+    pre_subs = _station_id_pre_filter(settings)
     cands = []
     for tr, _an, _tg, _key, _artist, _title in pool["items"]:
         if tr["id"] in exclude_ids:
             continue
+        if _is_pre_id_track(tr, pre_subs):
+            continue  # pre-ID clips are only used before a station ID
         if _filter_ok(tr, (cats, subs)):
             cands.append(tr)
     if not cands:
@@ -338,6 +354,49 @@ def pick_station_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
     used = set(used_ids)
     fresh = [t for t in cands if t["id"] not in used]
     return rng.choice(fresh or cands)
+
+
+def pick_pre_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
+                pool: dict, rng: random.Random) -> dict | None:
+    """Pick one clip from the pre-ID subcategories (plays right before a station ID)."""
+    pre_subs = _station_id_pre_filter(settings)
+    if not pre_subs:
+        return None
+    cands = []
+    for tr, _an, _tg, _key, _artist, _title in pool["items"]:
+        if tr["id"] in exclude_ids:
+            continue
+        if _is_pre_id_track(tr, pre_subs):
+            cands.append(tr)
+    if not cands:
+        return None
+    used = set(used_ids)
+    fresh = [t for t in cands if t["id"] not in used]
+    return rng.choice(fresh or cands)
+
+
+def _append_id_with_pre(out: list[dict], settings: dict, exclude: set[int],
+                        used_ids: list[int], pool: dict, rng: random.Random) -> bool:
+    """Add one pre-ID clip (if set) then one station ID. Returns True when an ID was added."""
+    sid = pick_station_id(settings, exclude, used_ids, pool, rng)
+    if not sid:
+        return False
+    pre = pick_pre_id(settings, exclude, used_ids, pool, rng)
+    if pre:
+        pre_item = dict(pre)
+        pre_item["_locked"] = False
+        pre_item["_added_by"] = "id"
+        pre_item["_is_id"] = True
+        pre_item["_is_pre_id"] = True
+        out.append(pre_item)
+        used_ids.append(pre["id"])
+    id_item = dict(sid)
+    id_item["_locked"] = False
+    id_item["_added_by"] = "id"
+    id_item["_is_id"] = True
+    out.append(id_item)
+    used_ids.append(sid["id"])
+    return True
 
 
 def append_with_station_ids(queue: list[dict], new_tracks: list[dict], settings: dict,
@@ -368,14 +427,7 @@ def append_with_station_ids(queue: list[dict], new_tracks: list[dict], settings:
     # the songs at the tail already have X songs since the last ID (for example
     # after a manual ID removal): put the ID right after them, before new songs
     if enabled and since >= every:
-        sid = pick_station_id(settings, exclude, used_ids, pool, rng)
-        if sid:
-            id_item = dict(sid)
-            id_item["_locked"] = False
-            id_item["_added_by"] = "id"
-            id_item["_is_id"] = True
-            out.append(id_item)
-            used_ids.append(sid["id"])
+        if _append_id_with_pre(out, settings, exclude, used_ids, pool, rng):
             since = 0
     for tr in new_tracks:
         item = dict(tr)
@@ -385,14 +437,7 @@ def append_with_station_ids(queue: list[dict], new_tracks: list[dict], settings:
             continue
         since += 1
         if enabled and since >= every:
-            sid = pick_station_id(settings, exclude, used_ids, pool, rng)
-            if sid:
-                id_item = dict(sid)
-                id_item["_locked"] = False
-                id_item["_added_by"] = "id"
-                id_item["_is_id"] = True
-                out.append(id_item)
-                used_ids.append(sid["id"])
+            if _append_id_with_pre(out, settings, exclude, used_ids, pool, rng):
                 since = 0
     return out
 

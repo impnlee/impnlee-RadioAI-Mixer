@@ -2049,15 +2049,20 @@ class App:
         id_every_var = tk.StringVar(value=str(every0))
         ttk.Spinbox(id_row, from_=1, to=100, increment=1, textvariable=id_every_var, width=5).pack(side="left", padx=(8, 4))
         ttk.Label(id_row, text="songs", foreground=MUTED).pack(side="left")
-        ttk.Label(page, text="Categories that hold IDs / liners / sweepers", foreground=MUTED).pack(anchor="w", padx=16, pady=(6, 0))
+        ttk.Label(page, text="Categories that hold IDs / liners / sweepers (Ctrl/Shift click for more than one)", foreground=MUTED).pack(anchor="w", padx=16, pady=(6, 0))
         id_cat_frame, id_cat_lb = _make_dark_listbox(page, 5)
         id_cat_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_cat_lb, all_cats, ids_cfg.get("categories"))
-        ttk.Label(page, text="Subcategories that hold IDs / liners / sweepers", foreground=MUTED).pack(anchor="w", padx=16)
+        ttk.Label(page, text="Subcategories that hold IDs / liners / sweepers (Ctrl/Shift click for more than one)", foreground=MUTED).pack(anchor="w", padx=16)
         id_sub_frame, id_sub_lb = _make_dark_listbox(page, 5)
         id_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_sub_lb, all_subs, ids_cfg.get("subcategories"))
-        ttk.Label(page, text="IDs play clean (no DJ voice over them) and repeat the pattern every X songs.",
+        ttk.Label(page, text="Pre-ID subcategories: one plays right before each station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
+        id_pre_frame, id_pre_lb = _make_dark_listbox(page, 4)
+        id_pre_frame.pack(fill="x", padx=16, pady=(2, 4))
+        _fill_listbox(id_pre_lb, all_subs, ids_cfg.get("pre_subcategories"))
+        ttk.Label(page, text="IDs play clean (no DJ voice over them) and repeat the pattern every X songs. "
+                             "Tracks in the pre-ID list are used only before a station ID, not as the ID itself.",
                   foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
         ttk.Label(page, text="Windows startup", foreground=ACCENT,
                   font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
@@ -2213,7 +2218,8 @@ class App:
             new["mixing"]["queue_subcategories"] = _listbox_selection(fill_sub_lb)
             new["station_ids"] = {"enabled": bool(id_enabled_var.get()), "every": id_every,
                                   "categories": _listbox_selection(id_cat_lb),
-                                  "subcategories": _listbox_selection(id_sub_lb)}
+                                  "subcategories": _listbox_selection(id_sub_lb),
+                                  "pre_subcategories": _listbox_selection(id_pre_lb)}
             new.setdefault("streaming", {})["nowplaying_file"] = (
                 vars_["nowplaying_file"].get().strip() or "data/nowplaying.txt")
             new.setdefault("audio", {})
@@ -2473,11 +2479,27 @@ class App:
         gen_cat_frame, gen_cat_lb = _make_dark_listbox(page, 5)
         gen_cat_frame.pack(fill="x")
         _fill_listbox(gen_cat_lb, cats, self.settings.get("mixing", {}).get("queue_categories"))
-        ttk.Label(page, text="Subcategories to pick (none selected = all)",
-                  foreground=MUTED).pack(anchor="w", pady=(8, 2))
+        gen_sub_label = ttk.Label(page, text="Subcategories to pick (none selected = all)", foreground=MUTED)
+        gen_sub_label.pack(anchor="w", pady=(8, 2))
         gen_sub_frame, gen_sub_lb = _make_dark_listbox(page, 5)
         gen_sub_frame.pack(fill="x")
         _fill_listbox(gen_sub_lb, subs, self.settings.get("mixing", {}).get("queue_subcategories"))
+
+        def refresh_gen_subs(_event=None) -> None:
+            """Show only the subcategories of the one selected category, or all for 0 or 2+ categories."""
+            picked_cats = _listbox_selection(gen_cat_lb)
+            if len(picked_cats) == 1:
+                values = sorted(tree.get(picked_cats[0], []))
+                gen_sub_label.configure(
+                    text=f"Subcategories in {picked_cats[0]} (Ctrl/Shift click for more than one; none selected = all in this category)")
+            else:
+                values = subs
+                gen_sub_label.configure(text="Subcategories to pick (none selected = all)")
+            keep = _listbox_selection(gen_sub_lb)
+            _fill_listbox(gen_sub_lb, values, keep)
+
+        gen_cat_lb.bind("<<ListboxSelect>>", refresh_gen_subs)
+        refresh_gen_subs()
 
         beat_var = tk.BooleanVar(value=True)
         dj_var = tk.BooleanVar(value=bool(self.settings.get("mixing", {}).get("dj_transitions", True)))
