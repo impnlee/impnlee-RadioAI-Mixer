@@ -28,7 +28,7 @@ DEFAULTS = {
         "every": 3,               # insert one after every X songs
         "categories": [],         # RadioDJ categories that hold IDs / liners / sweepers
         "subcategories": [],
-        "pre_subcategories": [],  # subcategories that play right before each station ID
+        "pre_subcategories": [],  # subcategories whose clips play at random before a station ID (never alone)
     },
     "radiodj": {
         "host": "127.0.0.1",

@@ -2062,12 +2062,13 @@ class App:
         id_sub_frame, id_sub_lb = _make_dark_listbox(page, 5)
         id_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_sub_lb, all_subs, ids_cfg.get("subcategories"))
-        ttk.Label(page, text="Pre-ID subcategories: one plays right before each station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
+        ttk.Label(page, text="Pre-ID subcategories: at random, one plays right before a station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
         id_pre_frame, id_pre_lb = _make_dark_listbox(page, 4)
         id_pre_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_pre_lb, all_subs, ids_cfg.get("pre_subcategories"))
         ttk.Label(page, text="IDs play clean (no DJ voice over them) and repeat the pattern every X songs. "
-                             "Tracks in the pre-ID list are used only before a station ID, not as the ID itself.",
+                             "Each station ID plays either with a pre-ID clip before it or alone, picked at random. "
+                             "Tracks in the pre-ID list never play alone and are never used as the ID itself.",
                   foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(0, 4))
         ttk.Label(page, text="Windows startup", foreground=ACCENT,
                   font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))

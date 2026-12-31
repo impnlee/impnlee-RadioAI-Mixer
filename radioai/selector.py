@@ -388,14 +388,20 @@ def pick_pre_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
     return _pick_from(cands, exclude_ids, used_ids, rng)
 
 
+PRE_ID_CHANCE = 0.5  # chance that a station ID plays with a pre-ID clip before it
+
+
 def _append_id_with_pre(out: list[dict], cands: tuple[list[dict], list[dict]], exclude: set[int],
                         used_ids: list[int], rng: random.Random) -> bool:
-    """Add one pre-ID clip (if set) then one station ID. Returns True when an ID was added."""
+    """Add one station ID. At random, a pre-ID clip is added right before it.
+
+    A pre-ID clip never plays alone and is never used as the station ID itself.
+    Returns True when an ID was added."""
     id_cands, pre_cands = cands
     sid = _pick_from(id_cands, exclude, used_ids, rng)
     if not sid:
         return False
-    pre = _pick_from(pre_cands, exclude, used_ids, rng)
+    pre = _pick_from(pre_cands, exclude, used_ids, rng) if rng.random() < PRE_ID_CHANCE else None
     if pre:
         pre_item = dict(pre)
         pre_item["_locked"] = False
