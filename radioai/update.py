@@ -320,10 +320,23 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
             restart_exe = str(Path(sys.executable).resolve())
     bat = Path(tempfile.gettempdir()) / f"impnlee_radioai_update_{os.getpid()}.bat"
     folder = installer.parent
+    exe_name = Path(restart_exe).name if restart_exe else "impnlee RadioAI Mixer.exe"
+    log_path = DATA_DIR / "update.log"
     lines = [
         "@echo off",
         "ping -n 3 127.0.0.1 >nul",
-        f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS',
+        "rem Wait up to 10 s for the app to close by itself, then kill it. A",
+        "rem PyInstaller parent process has no window, so setup cannot close it.",
+        "for /l %%I in (1,1,10) do (",
+        f'  tasklist /FI "IMAGENAME eq {exe_name}" /NH 2>nul | find /I "{exe_name}" >nul',
+        "  if errorlevel 1 goto run",
+        "  ping -n 2 127.0.0.1 >nul",
+        ")",
+        f'taskkill /F /T /IM "{exe_name}" >nul 2>&1',
+        "ping -n 2 127.0.0.1 >nul",
+        ":run",
+        f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS',
+        f'echo %date% %time% setup exit code %ERRORLEVEL%>>"{log_path}"',
         f'for %%F in ("{folder}\\*.exe" "{folder}\\*.part") do del /f /q "%%~fF" >nul 2>&1',
     ]
     if restart_exe:
