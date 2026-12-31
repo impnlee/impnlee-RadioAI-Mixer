@@ -28,8 +28,8 @@ from .config import APP_DIR, RESOURCE_DIR, load_settings, save_settings
 from .engine import Engine, default_output_index, list_output_devices
 from .library import Library, track_key
 from .radiodj import RadioDJError, RadioDJReader
-from .selector import (build_queue, insert_station_ids, load_pool, norm_title, parse_request,
-                       pick_next, track_length)
+from .selector import (append_with_station_ids, build_queue, is_station_id_track, load_pool,
+                       norm_title, parse_request, pick_next, track_length)
 from .update import (RELEASES_PAGE, check_latest, cleanup_updates, describe_tts,
                      download as download_update, launch_installer, tts_updates_from, updates_dir)
 from . import __version__
@@ -520,25 +520,6 @@ class Controller:
         except (TypeError, ValueError):
             return 6
 
-    def _apply_station_ids(self, pool: dict | None = None) -> bool:
-        """Rebuild auto station-ID/liner/sweeper inserts in the queue."""
-        cfg = self.settings.get("station_ids") or {}
-        with self.lock:
-            any_ids = any(t.get("_added_by") == "id" for t in self.queue)
-            current = [dict(t) for t in self.queue]
-        if not cfg.get("enabled") and not any_ids:
-            return False
-        if not current:
-            return False
-        pool = pool or self.get_pool()
-        new_q = insert_station_ids(current, self.settings, pool)
-        if [(t.get("id"), t.get("_added_by")) for t in new_q] == \
-                [(t.get("id"), t.get("_added_by")) for t in current]:
-            return False
-        with self.lock:
-            self.queue = new_q
-        return True
-
     def dj_transitions_enabled(self) -> bool:
         return bool(self.settings.get("mixing", {}).get("dj_transitions", True))
 
@@ -608,7 +589,7 @@ class Controller:
         """
         target = self.queue_target()
         with self.lock:
-            music_now = sum(1 for t in self.queue if t.get("_added_by") != "id")
+            music_now = sum(1 for t in self.queue if not is_station_id_track(t, self.settings))
             need = max(0, target - music_now)
             if need <= 0:
                 return False
@@ -645,20 +626,23 @@ class Controller:
         added = False
         with self.lock:
             # the queue may have changed while picking; merge safely up to the target
-            music_now = sum(1 for t in self.queue if t.get("_added_by") != "id")
+            music_now = sum(1 for t in self.queue if not is_station_id_track(t, self.settings))
             room = max(0, self.queue_target() - music_now)
             have = {t["id"] for t in self.queue}
+            to_add: list[dict] = []
             for picked in picks:
                 if room <= 0:
                     break
                 if picked["id"] in have:
                     continue
-                self.queue.append(picked)
+                to_add.append(picked)
                 have.add(picked["id"])
                 room -= 1
+            if to_add:
+                # only append; existing queue order and hand-made edits stay as they are
+                self.queue = append_with_station_ids(self.queue, to_add, self.settings, pool, rng)
                 added = True
         if added:
-            self._apply_station_ids(pool)
             self._emit("queue_changed", None)
             self._ensure_queue_analysis()
         return added
@@ -1020,7 +1004,7 @@ class Controller:
         nxt = self.engine.snapshot().get("next")
         if not cur or not self.dj_transitions_enabled():
             return
-        if cur.get("_added_by") == "id":
+        if is_station_id_track(cur, self.settings):
             return  # station IDs, liners and sweepers play clean: no DJ voice over them
         key = track_key(cur["id"], cur.get("path") or "")
         line = self.ai.lines.get(key) or cached_line(key)
@@ -1050,7 +1034,7 @@ class Controller:
                                        echo_tail=(post_fx == "echo_tail"),
                                        echo_strength=self.echo_strength())
         # pre-write / pre-voice the line for the next song while music still plays
-        if nxt:
+        if nxt and not is_station_id_track(nxt, self.settings):
             with self.lock:
                 q = self.queue
                 if q and q[0].get("id") == nxt.get("id"):
@@ -1065,7 +1049,7 @@ class Controller:
     def _queue_dj_line(self, track: dict | None) -> None:
         if not track or not self.dj_transitions_enabled():
             return
-        if track.get("_added_by") == "id":
+        if is_station_id_track(track, self.settings):
             return
         key = track_key(track["id"], track.get("path") or "")
         if key == self._requested_line_key:
@@ -1079,6 +1063,8 @@ class Controller:
 
     def request_line_for(self, track: dict | None, next_title: str = "") -> None:
         if not track or not self.dj_transitions_enabled():
+            return
+        if is_station_id_track(track, self.settings):
             return
         key = track_key(track["id"], track.get("path") or "")
         self.ai.request(key, track.get("artist") or "", track.get("title") or "", next_title)
@@ -1180,20 +1166,26 @@ class Controller:
         if not parsed.get("ok"):
             self._emit("ticker", "Request not understood. Try: fill 30 minutes with slow love songs, then 90s dance hits")
             return
+        pool = self.get_pool()
         tracks = build_queue(self.library, self.settings, parsed, self.current,
                              self.analysis_of(self.current),
                              exclude_ids={t["id"] for t in self.queue} if not replace else set(),
-                             pool=self.get_pool())
+                             pool=pool)
+        new_tracks: list[dict] = []
+        for t in tracks:
+            t = dict(t)
+            t["_locked"] = False
+            t["_added_by"] = "request"
+            new_tracks.append(t)
         with self.lock:
             if replace:
-                self.queue = [t for t in self.queue if t.get("_locked")]
-            for t in tracks:
-                t = dict(t)
-                t["_locked"] = False
-                t["_added_by"] = "request"
-                self.queue.append(t)
-        if tracks:
-            self._apply_station_ids()
+                base = [t for t in self.queue if t.get("_locked")]
+            else:
+                base = list(self.queue)
+            if new_tracks:
+                self.queue = append_with_station_ids(base, new_tracks, self.settings, pool)
+            elif replace:
+                self.queue = base
         if not tracks:
             self._emit("ticker", "No songs matched. Check RadioDJ categories/tags or sync the library.")
         else:
@@ -1301,17 +1293,21 @@ class Controller:
         tracks = build_queue(self.library, self.settings, parsed, self.current,
                              self.analysis_of(self.current), exclude_ids=exclude,
                              max_songs=n, count=n, pool=pool)
-        if replace:
-            with self.lock:
-                self.queue = [t for t in self.queue if t.get("_locked")]
+        new_tracks = []
         for tr in tracks:
             t = dict(tr)
             t["_locked"] = False
             t["_added_by"] = "generated"
-            with self.lock:
-                self.queue.append(t)
-        if tracks:
-            self._apply_station_ids(pool)
+            new_tracks.append(t)
+        with self.lock:
+            if replace:
+                base = [t for t in self.queue if t.get("_locked")]
+            else:
+                base = list(self.queue)
+            if new_tracks:
+                self.queue = append_with_station_ids(base, new_tracks, self.settings, pool)
+            elif replace:
+                self.queue = base
         if not tracks:
             self._emit("ticker", "No songs matched. Check RadioDJ categories/tags or sync the library.")
         else:
@@ -2817,7 +2813,7 @@ class App:
                 f"{float(bpm):.0f}" if bpm else "", (an or {}).get("key") or "",
                 (an or {}).get("mood") or "",
                 " / ".join(x for x in (t.get("category"), t.get("subcategory"), t.get("genre")) if x),
-                t.get("_added_by") or ""))
+                t.get("_added_by") or ("id" if is_station_id_track(t, self.settings) else "")))
         self.queue_count.configure(text=f"{len(q)} songs")
         self._refresh_status_info()
         # restore selection

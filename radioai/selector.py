@@ -244,8 +244,8 @@ def pick_next(library, settings: dict, crit: dict, current_track: dict | None,
     best, best_score = None, None
     allowed = _allowed_filters(crit)
     for tr, an, tg, key, artist, title in items:
-        if tr["id"] in exclude_ids or tr.get("song_type") not in (0, None):
-            continue  # music only; jingles/IDs handled later
+        if tr["id"] in exclude_ids or is_station_id_track(tr, settings):
+            continue  # music only; IDs, liners and sweepers are handled separately
         if not _filter_ok(tr, allowed):
             continue
         if title in recent_titles:
@@ -256,7 +256,7 @@ def pick_next(library, settings: dict, crit: dict, current_track: dict | None,
     if best is None:
         # relax artist/title history if nothing fits, but still avoid the same track and excluded songs
         for tr, an, tg, key, artist, title in items:
-            if tr["id"] in exclude_ids or tr.get("song_type") not in (0, None) or tr["id"] in played_ids:
+            if tr["id"] in exclude_ids or is_station_id_track(tr, settings) or tr["id"] in played_ids:
                 continue
             if not _filter_ok(tr, allowed):
                 continue
@@ -295,14 +295,36 @@ def _filter_ok(track: dict, allowed: tuple[set[str], set[str]]) -> bool:
     return True
 
 
-def pick_station_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
-                    pool: dict, rng: random.Random) -> dict | None:
-    """Pick one station ID / liner / sweeper from the selected category/subcategory pool."""
-    cfg = settings.get("station_ids") or {}
+def _station_id_filter(settings: dict | None) -> tuple[set[str], set[str]]:
+    cfg = (settings or {}).get("station_ids") or {}
     cats = _norm_set(cfg.get("categories") or [])
     subs = _norm_set(cfg.get("subcategories") or [])
     cats.discard("all categories")
     subs.discard("all subcategories")
+    return cats, subs
+
+
+def is_station_id_track(track: dict | None, settings: dict | None = None) -> bool:
+    """True for station IDs, liners and sweepers, before or after they play.
+
+    Uses the RadioDJ song type (not a music track), the saved ID category /
+    subcategory selection, and the insert flag as a last fallback."""
+    if not track:
+        return False
+    if track.get("song_type") not in (0, None):
+        return True
+    if track.get("_is_id") or track.get("_added_by") == "id":
+        return True
+    cats, subs = _station_id_filter(settings)
+    if cats or subs:
+        return _filter_ok(track, (cats, subs))
+    return False
+
+
+def pick_station_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
+                    pool: dict, rng: random.Random) -> dict | None:
+    """Pick one station ID / liner / sweeper from the selected category/subcategory pool."""
+    cats, subs = _station_id_filter(settings)
     if not cats and not subs:
         return None
     cands = []
@@ -318,36 +340,58 @@ def pick_station_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
     return rng.choice(fresh or cands)
 
 
-def insert_station_ids(songs: list[dict], settings: dict, pool: dict,
-                       rng: random.Random | None = None) -> list[dict]:
-    """Rebuild auto-inserted station IDs: one after every X songs in the queue.
+def append_with_station_ids(queue: list[dict], new_tracks: list[dict], settings: dict,
+                            pool: dict, rng: random.Random | None = None) -> list[dict]:
+    """Append new songs and add station IDs every X songs.
 
-    Old auto IDs (_added_by == 'id') are removed first so repeated fills keep
-    a clean pattern and changed settings take effect."""
+    Existing queue tracks keep their order and state: locked songs, hand-added
+    or moved IDs, and removed IDs are left as they are. The count continues
+    from the songs after the last station ID already in the queue.
+    """
     rng = rng or random.Random()
     cfg = settings.get("station_ids") or {}
-    base = [dict(t) for t in songs if t.get("_added_by") != "id"]
-    if not cfg.get("enabled"):
-        return base
     try:
         every = max(1, min(100, int(cfg.get("every", 3))))
     except (TypeError, ValueError):
         every = 3
-    exclude = {t["id"] for t in base}
-    out: list[dict] = []
-    used_ids: list[int] = []
+    enabled = bool(cfg.get("enabled"))
+    out = list(queue)
     since = 0
-    for t in base:
-        out.append(t)
+    for t in reversed(out):
+        if is_station_id_track(t, settings):
+            break
         since += 1
-        if since >= every:
+    exclude = {t["id"] for t in out}
+    used_ids = [t["id"] for t in out if is_station_id_track(t, settings)]
+    if not new_tracks:
+        return out
+    # the songs at the tail already have X songs since the last ID (for example
+    # after a manual ID removal): put the ID right after them, before new songs
+    if enabled and since >= every:
+        sid = pick_station_id(settings, exclude, used_ids, pool, rng)
+        if sid:
+            id_item = dict(sid)
+            id_item["_locked"] = False
+            id_item["_added_by"] = "id"
+            id_item["_is_id"] = True
+            out.append(id_item)
+            used_ids.append(sid["id"])
+            since = 0
+    for tr in new_tracks:
+        item = dict(tr)
+        out.append(item)
+        if is_station_id_track(item, settings):
+            since = 0
+            continue
+        since += 1
+        if enabled and since >= every:
             sid = pick_station_id(settings, exclude, used_ids, pool, rng)
             if sid:
-                item = dict(sid)
-                item["_locked"] = False
-                item["_added_by"] = "id"
-                item["_is_id"] = True
-                out.append(item)
+                id_item = dict(sid)
+                id_item["_locked"] = False
+                id_item["_added_by"] = "id"
+                id_item["_is_id"] = True
+                out.append(id_item)
                 used_ids.append(sid["id"])
                 since = 0
     return out

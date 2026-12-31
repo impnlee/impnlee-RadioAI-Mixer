@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.0.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.1.exe`.
 
 ## Library, queue and station IDs
 
@@ -28,7 +28,7 @@ The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.0.exe`.
 - "RadioDJ + AI settings" has "Queue fill selection": pick one or more categories and subcategories for Fill queue now and auto fill. Empty selection = all.
 - "Generate queue..." has the same category and subcategory lists for that build.
 - "AI DJ voice lines" can be turned off in the top bar, in settings, or in "Generate queue...". Music transitions and effects still play without the spoken DJ.
-- "Station IDs / liners / sweepers" in settings: select their categories and/or subcategories and set "every X songs". One item is inserted after every X songs in the queue. IDs play clean without DJ voice. The pattern is rebuilt on each fill.
+- "Station IDs / liners / sweepers" in settings: select their categories and/or subcategories and set "every X songs". One item is inserted after every X songs in the queue. IDs play clean without DJ voice. IDs are added only when new songs are added to the queue. Tracks you move, remove, add or lock stay as you set them. IDs are known by RadioDJ song type or by the selected ID categories/subcategories, so a hand-added or moved ID also counts as an ID before it plays.
 - The auto queue size box takes any value from 1 to 200.
 - Analysis runs on the current song and every queued song. Only 2 workers run at a time to keep CPU and memory use low.
 
