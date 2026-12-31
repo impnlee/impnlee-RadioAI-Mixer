@@ -1,0 +1,523 @@
+"""AI DJ lines and neural text-to-speech.
+
+Line writing: built-in fast punny template generator. If a local Ollama server
+is configured and running, it is asked first and the template is the fallback.
+
+TTS engines (both run offline on CPU, no GPU, in the background while the
+current song plays):
+- Kokoro (kokoro-onnx): best sounding voice, ~80M parameter neural model.
+  Loads once (about 1-2 s, ~300 MB RAM), then about 1-3 s per line on CPU.
+  Default engine.
+- Piper (piper-tts): very fast, small, natural voice. About 0.2-0.5 s per line.
+  Good backup and good for weaker machines.
+
+Windows built-in SAPI is not used. If neither engine is ready (model files
+missing), the DJ line is shown as text only and no voice is played.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import queue
+import random
+import re
+import threading
+import urllib.request
+import wave
+from pathlib import Path
+from typing import Callable
+
+from .config import DATA_DIR, VOICE_DIR
+
+CACHE_DIR = DATA_DIR / "ai"
+TTS_DIR = DATA_DIR / "tts"
+KOKORO_DIR = TTS_DIR / "kokoro"
+PIPER_DIR = TTS_DIR / "piper"
+KOKORO_MODEL = KOKORO_DIR / "kokoro-v1.0.onnx"
+KOKORO_VOICES = KOKORO_DIR / "voices-v1.0.bin"
+
+KOKORO_VOICES_LIST = [
+    "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky",
+    "am_michael", "am_fenrir", "am_puck", "am_echo",
+    "bf_emma", "bf_isabella", "bm_george", "bm_lewis",
+]
+ENGINE_LABELS = {
+    "mix": "Mix Kokoro + Piper (random engine and voice)",
+    "kokoro": "Kokoro (best quality)",
+    "piper": "Piper (fast, light)",
+}
+
+WORDPLAY = {
+    "love": ["All you need is {title} — {artist} has plenty to go around!"],
+    "night": ["The night is young and {artist} is driving it with {title}!"],
+    "heart": ["Take heart — {artist} is here with {title}!"],
+    "fire": ["This one is {title} by {artist} — and it's getting hot in here!"],
+    "dance": ["Clear the floor, {artist} wants a dance with {title}!"],
+    "dream": ["Don't sleep on this one — {artist} with {title}!"],
+    "rain": ["Looks like rain, but {artist} brings the sunshine with {title}!"],
+    "sun": ["Here comes the sun with {artist} and {title}!"],
+    "baby": ["Baby, it's {artist} with {title} — and it sounds so good!"],
+    "good": ["Feeling good? {artist} with {title} keeps it going!"],
+    "time": ["It's time for {artist} and {title}!"],
+    "stay": ["Stay right there — {artist} with {title} on {station}!"],
+    "run": ["Don't run away — {artist} with {title} keeps it going!"],
+    "fly": ["Let's fly — {artist} takes us up with {title}!"],
+    "home": ["Welcome home — here's {artist} with {title}!"],
+    "money": ["No money needed for {artist} and {title}!"],
+    "back": ["We're back with more — that was {artist} and {title}!"],
+    "wild": ["It's getting wild with {artist} and {title}!"],
+}
+GENERIC = [
+    "That was {artist} with {title} — stick around!",
+    "You just heard {artist} and {title}, right here on {station}!",
+    "{artist} with {title} — thanks for listening to {station}!",
+    "That was {title} by {artist} — here's more music on {station}!",
+    "You heard {artist} with {title} on {station} — keep it locked!",
+    "{artist} and {title} — what a track! Stay with us on {station}!",
+    "That was {artist} and {title} — don't go anywhere!",
+    "Here's {artist} and {title}, right here on {station}!",
+    "{artist} says hello, and {title} says it louder!",
+    "Turn it up — {artist} with {title}, here on X FM Naga!",
+    "No need to tune around — {artist} brings you {title} right here on X FM Naga!",
+    "{title} by {artist} — sounding good on {station}!",
+    "Let's keep the good vibes rolling — {artist} with {title}!",
+    "Catch {artist} and {title} on X FM Naga!",
+]
+LOCAL = [
+    "Kumusta, Naga City! {artist} with {title}, right here on {station}!",
+    "From Naga City to the whole Bicol Region — {artist} and {title} on X FM Naga!",
+    "Bicol's soundtrack keeps going — {artist} with {title}, here on X FM Naga!",
+    "Whether you're in Naga City or anywhere in Bicol, {artist} with {title} on X FM Naga!",
+    "Straight from Naga City, Philippines — {artist} with {title} on {station}!",
+    "Here's a shout to our listeners across Bicol — {artist} with {title} on X FM Naga!",
+]
+LIGHT = [
+    "{artist} with {title}, on X FM Naga!",
+    "Here's {artist} with {title}.",
+    "{title}, by {artist}.",
+    "More music — {artist}, {title}.",
+]
+STATION = "X FM Naga, Philippines"
+
+
+def _clean(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip())
+
+
+def _strip_parenthetical(text: str) -> str:
+    """Remove spoken asides such as '(Outro)', '[Live]' or '(Remix)' from names."""
+    text = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text or "")
+    text = re.sub(r"\s+", " ", text).strip(" -–—:,;")
+    return text
+
+
+def template_line_ex(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
+                     avoid: str | None = None, avoid_template: str | None = None) -> tuple[str, str]:
+    """Make a DJ line and return (line, template). Avoids the last template when possible."""
+    artist = _strip_parenthetical(_clean(artist)) or "your favourite artist"
+    title = _strip_parenthetical(_clean(title)) or "this track"
+    rng = rng or random
+    if light:
+        pool = LIGHT
+    elif rng.random() < 0.25:
+        pool = LOCAL  # about every fourth line has a Naga City / Bicol Region shout-out
+    else:
+        words = re.findall(r"[a-z]+", title.lower())
+        matched = [line for w in words if w in WORDPLAY for line in WORDPLAY[w]]
+        pool = matched or GENERIC
+    choices = [tpl for tpl in pool if tpl != avoid_template] or pool
+    line = ""
+    chosen = choices[0]
+    for _ in range(6):
+        chosen = rng.choice(choices)
+        line = chosen.format(artist=artist, title=title, station=STATION)
+        if line != avoid:
+            break
+    return line, chosen
+
+
+def template_line(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
+                  avoid: str | None = None, avoid_template: str | None = None) -> str:
+    """Make a DJ line. Each call picks a new phrase; avoid is the previous line if any."""
+    return template_line_ex(artist, title, light, rng, avoid, avoid_template)[0]
+
+
+def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, timeout: float = 6.0) -> str | None:
+    """Ask a local Ollama model for a short DJ line. Returns None on any failure."""
+    if not url or not model:
+        return None
+    artist = _strip_parenthetical(_clean(artist)) or "your favourite artist"
+    title = _strip_parenthetical(_clean(title)) or "this track"
+    next_title = _strip_parenthetical(_clean(next_title)) or "this track"
+    prompt = (
+        "You are a fun radio DJ on X FM Naga, Philippines. Write one short spoken DJ line, "
+        "maximum 18 words, with a light pun on the song title or artist name. "
+        f"Song just played: {artist} - {title}. Next song: {next_title}. "
+        "Name the station only as 'X FM Naga' (or 'X FM Naga, Philippines'); "
+        "never mention other stations or brands. "
+        "About every fourth line, add a warm mention of Naga City or the Bicol Region. "
+        "Reply with the spoken line only, no quotes, no slogan."
+    )
+    body = json.dumps({"model": model, "prompt": prompt, "stream": False, "options": {"temperature": 0.8}}).encode()
+    req = urllib.request.Request(f"{url.rstrip('/')}/api/generate", data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        line = _clean(data.get("response", "")).strip('"\' ')
+        return line if 3 <= len(line) <= 220 else None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- TTS engines
+def list_piper_voices() -> list[str]:
+    try:
+        return sorted(p.stem for p in PIPER_DIR.glob("*.onnx"))
+    except Exception:
+        return []
+
+
+def tts_status() -> dict:
+    """Which engines and voices are installed on disk."""
+    return {
+        "kokoro_ready": KOKORO_MODEL.exists() and KOKORO_VOICES.exists(),
+        "piper_ready": len(list_piper_voices()) > 0,
+        "piper_voices": list_piper_voices(),
+    }
+
+
+def resolve_voice(cfg: dict) -> tuple[str, str]:
+    """Return the fixed (engine, voice) from settings, falling back to an installed engine."""
+    st = tts_status()
+    engine = str(cfg.get("engine", "kokoro") or "kokoro").lower()
+    if engine == "mix":
+        # deterministic fallback for old cached lines or previews; new lines use pick_voice()
+        engine = "kokoro" if st["kokoro_ready"] else "piper"
+    voice = (cfg.get("voice_name") if engine == "kokoro" else cfg.get("piper_voice")) or ""
+    if engine == "kokoro" and not st["kokoro_ready"]:
+        if st["piper_ready"]:
+            engine = "piper"
+        else:
+            return engine, ""
+    if engine == "piper":
+        voices = st["piper_voices"]
+        if not voices:
+            if st["kokoro_ready"]:
+                engine = "kokoro"
+            else:
+                return engine, ""
+        elif voice not in voices:
+            voice = voices[0]
+    if engine == "kokoro" and voice not in KOKORO_VOICES_LIST:
+        voice = "af_heart"
+    return engine, voice
+
+
+def pick_voice(cfg: dict, rng: random.Random | None = None) -> tuple[str, str]:
+    """Pick (engine, voice) for one DJ line.
+
+    In mix mode Kokoro and Piper are chosen at random (50/50 when both are
+    installed), then a random installed voice for that engine. Other modes use
+    the fixed engine and voice from settings.
+    """
+    rng = rng or random
+    engine = str(cfg.get("engine", "kokoro") or "kokoro").lower()
+    if engine != "mix":
+        return resolve_voice(cfg)
+    st = tts_status()
+    engines = []
+    if st["kokoro_ready"]:
+        engines.append("kokoro")
+    if st["piper_voices"]:
+        engines.append("piper")
+    if not engines:
+        return "kokoro", ""
+    chosen = rng.choice(engines)
+    if chosen == "kokoro":
+        return "kokoro", rng.choice(KOKORO_VOICES_LIST)
+    return "piper", rng.choice(st["piper_voices"])
+
+
+class _TTS:
+    """Holds loaded models in the worker thread; loads each model once."""
+
+    def __init__(self) -> None:
+        self._kokoro = None
+        self._piper = None
+        self._piper_name: str | None = None
+        self._lock = threading.RLock()
+        self.loaded: tuple[str, str] | None = None
+
+    def _load_kokoro(self):
+        if self._kokoro is None:
+            from kokoro_onnx import Kokoro  # lazy import: keeps startup light
+            self._kokoro = Kokoro(str(KOKORO_MODEL), str(KOKORO_VOICES))
+        return self._kokoro
+
+    def _load_piper(self, voice: str):
+        if self._piper is None or self._piper_name != voice:
+            from piper_tts import PiperVoice
+            model = PIPER_DIR / f"{voice}.onnx"
+            if not model.exists():
+                raise FileNotFoundError(f"Piper voice not found: {model}")
+            self._piper = PiperVoice.load(model)
+            self._piper_name = voice
+        return self._piper
+
+    def preload(self, engine: str, voice: str) -> bool:
+        """Load the model and run a tiny warm-up line so the first real DJ line is fast."""
+        with self._lock:
+            try:
+                if engine == "kokoro":
+                    if not (KOKORO_MODEL.exists() and KOKORO_VOICES.exists()):
+                        return False
+                    k = self._load_kokoro()
+                    k.create("Welcome to the station.", voice=voice or "af_heart", speed=1.0, lang="en-us")
+                elif engine == "piper":
+                    model = PIPER_DIR / f"{voice}.onnx"
+                    if not model.exists():
+                        return False
+                    p = self._load_piper(voice)
+                    with wave.open(io.BytesIO(), "wb") as wf:
+                        p.synthesize_wav("Welcome to the station.", wf)
+                else:
+                    return False
+                self.loaded = (engine, voice)
+                return True
+            except Exception:
+                return False
+
+    def synthesize(self, text: str, out_wav: Path, engine: str, voice: str, speed: float = 1.0) -> bool:
+        with self._lock:
+            return self._synthesize_locked(text, out_wav, engine, voice, speed)
+
+    def _synthesize_locked(self, text: str, out_wav: Path, engine: str, voice: str, speed: float = 1.0) -> bool:
+        tmp = out_wav.with_suffix(".tmp.wav")
+        try:
+            out_wav.parent.mkdir(parents=True, exist_ok=True)
+            speed = max(0.7, min(1.5, float(speed or 1.0)))
+            if engine == "kokoro":
+                import soundfile as sf
+                k = self._load_kokoro()
+                audio, sr = k.create(text, voice=voice or "af_heart", speed=speed, lang="en-us")
+                if audio is None or len(audio) == 0:
+                    return False
+                sf.write(str(tmp), audio, sr, subtype="PCM_16")
+            elif engine == "piper":
+                from piper_tts import SynthesisConfig
+                p = self._load_piper(voice)
+                cfg = SynthesisConfig(length_scale=1.0 / speed, sentence_silence=0.05)
+                with wave.open(str(tmp), "wb") as wf:
+                    p.synthesize_wav(text, wf, syn_config=cfg)
+            else:
+                return False
+            if not tmp.exists() or tmp.stat().st_size < 1000:
+                tmp.unlink(missing_ok=True)
+                return False
+            tmp.replace(out_wav)
+            return True
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+
+
+_TTS_SINGLETON = _TTS()
+
+
+def synthesize(text: str, out_wav: Path, engine: str = "kokoro", voice: str = "af_heart", speed: float = 1.0) -> bool:
+    """Speak text to a WAV file with Kokoro or Piper. Returns True on success."""
+    return _TTS_SINGLETON.synthesize(text, out_wav, engine, voice, speed)
+
+
+def preload(engine: str, voice: str) -> bool:
+    """Load a TTS engine + voice now (call from a background thread)."""
+    return _TTS_SINGLETON.preload(engine, voice)
+
+
+def voice_path_for(track_key: str, engine: str = "kokoro", voice: str = "af_heart") -> Path:
+    """One cached voice file per song, engine and voice (so a voice change re-voices)."""
+    h = hashlib.sha1(f"{track_key}|{engine}|{voice}".encode("utf-8")).hexdigest()[:16]
+    return VOICE_DIR / f"{h}.wav"
+
+
+def _line_file_for(track_key: str) -> Path:
+    return CACHE_DIR / (hashlib.sha1(track_key.encode("utf-8")).hexdigest()[:16] + ".txt")
+
+
+def _voice_meta_file_for(track_key: str) -> Path:
+    return CACHE_DIR / (hashlib.sha1(track_key.encode("utf-8")).hexdigest()[:16] + ".voice")
+
+
+def _read_voice_meta(track_key: str) -> tuple[str, str] | None:
+    f = _voice_meta_file_for(track_key)
+    try:
+        if not f.exists():
+            return None
+        parts = f.read_text(encoding="utf-8").splitlines()
+        if len(parts) >= 2 and parts[0] and parts[1]:
+            return parts[0].strip(), parts[1].strip()
+    except Exception:
+        pass
+    return None
+
+
+def _write_voice_meta(track_key: str, engine: str, voice: str) -> None:
+    f = _voice_meta_file_for(track_key)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"{engine}\n{voice}\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def cached_line(track_key: str) -> str | None:
+    """Read a previously written DJ line from the cache, if it exists."""
+    f = _line_file_for(track_key)
+    try:
+        return f.read_text(encoding="utf-8").strip() or None if f.exists() else None
+    except Exception:
+        return None
+
+
+class AIDJ:
+    """Background worker: write a line and make the voice for a song pair."""
+
+    def __init__(self, settings: dict, on_ready: Callable[[str, str, Path | None], None] | None = None) -> None:
+        self.settings = settings
+        self._q: "queue.Queue[dict]" = queue.Queue()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.on_ready = on_ready
+        self.on_tts_ready: Callable[[str, str, bool], None] | None = None
+        self.lines: dict[str, str] = {}
+        self.voices: dict[str, tuple[str, str]] = {}
+        self._preload_lock = threading.Lock()
+        self._preload_target: tuple[tuple[str, str], ...] | None = None
+        self._preload_thread: threading.Thread | None = None
+        self._last_template: str | None = None
+
+    def start(self) -> None:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        if not self._thread:
+            self._thread = threading.Thread(target=self._loop, name="ai-dj", daemon=True)
+            self._thread.start()
+        self._start_preload()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def update_settings(self, settings: dict) -> None:
+        self.settings = settings
+        self._start_preload()
+
+    def _start_preload(self) -> None:
+        """Load the configured TTS model(s) in its own daemon thread; never blocks UI or audio."""
+        cfg = self.settings.get("ai", {})
+        if not cfg.get("voice_enabled", True):
+            return
+        raw_engine = str(cfg.get("engine", "kokoro") or "kokoro").lower()
+        targets: list[tuple[str, str]] = []
+        if raw_engine == "mix":
+            st = tts_status()
+            if st["kokoro_ready"]:
+                kvoice = cfg.get("voice_name") or "af_heart"
+                targets.append(("kokoro", kvoice if kvoice in KOKORO_VOICES_LIST else "af_heart"))
+            if st["piper_voices"]:
+                targets.append(("piper", st["piper_voices"][0]))
+        else:
+            engine, voice = resolve_voice(cfg)
+            if voice:
+                targets.append((engine, voice))
+        if not targets:
+            return
+        target_key = tuple(targets)
+        with self._preload_lock:
+            if self._preload_target == target_key and (
+                _TTS_SINGLETON.loaded in targets
+                or (self._preload_thread is not None and self._preload_thread.is_alive())
+            ):
+                return
+            self._preload_target = target_key
+
+        def job() -> None:
+            for t_engine, t_voice in targets:
+                ok = preload(t_engine, t_voice)
+                if self.on_tts_ready:
+                    try:
+                        self.on_tts_ready(t_engine, t_voice, ok)
+                    except Exception:
+                        pass
+
+        self._preload_thread = threading.Thread(target=job, name="tts-preload", daemon=True)
+        self._preload_thread.start()
+
+    def voice_for(self, key: str) -> tuple[str, str] | None:
+        """Return the engine and voice used for this song's current DJ line voice."""
+        if key in self.voices:
+            return self.voices[key]
+        meta = _read_voice_meta(key)
+        if meta:
+            self.voices[key] = meta
+        return meta
+
+    def request(self, track_key: str, artist: str, title: str, next_title: str = "") -> None:
+        self._q.put({"key": track_key, "artist": artist, "title": title, "next": next_title})
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                job = self._q.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                self._process(job)
+            except Exception:
+                pass
+            finally:
+                self._q.task_done()
+
+    def _process(self, job: dict) -> None:
+        cfg = self.settings.get("ai", {})
+        key = job["key"]
+        line_file = _line_file_for(key)
+        engine, voice = pick_voice(cfg)
+        voice_file = voice_path_for(key, engine, voice)
+        old_voice_meta = self.voice_for(key)
+        old_line: str | None = None
+        if line_file.exists():
+            try:
+                old_line = line_file.read_text(encoding="utf-8").strip() or None
+            except Exception:
+                old_line = None
+        light = bool(cfg.get("lines_light"))
+        line: str | None = None
+        if not light and cfg.get("ollama_model"):
+            line = ollama_line(job["artist"], job["title"], job["next"],
+                               cfg.get("ollama_url", ""), cfg["ollama_model"])
+        if not line:
+            line, template = template_line_ex(job["artist"], job["title"], light, avoid=old_line,
+                                              avoid_template=self._last_template)
+            self._last_template = template
+        want_voice = bool(cfg.get("voice_enabled", True) and voice)
+        if want_voice:
+            # remove old voice audio before the new line becomes visible, so old audio never pairs with it
+            voice_file.unlink(missing_ok=True)
+            if old_voice_meta and old_voice_meta != (engine, voice):
+                voice_path_for(key, old_voice_meta[0], old_voice_meta[1]).unlink(missing_ok=True)
+            _voice_meta_file_for(key).unlink(missing_ok=True)
+            self.voices.pop(key, None)
+        line_file.parent.mkdir(parents=True, exist_ok=True)
+        line_file.write_text(line, encoding="utf-8")
+        self.lines[key] = line
+        voice_ok = False
+        if want_voice:
+            voice_ok = synthesize(line, voice_file, engine, voice, float(cfg.get("speed", 1.0) or 1.0))
+            if voice_ok:
+                _write_voice_meta(key, engine, voice)
+                self.voices[key] = (engine, voice)
+        if self.on_ready:
+            self.on_ready(key, line, voice_file if voice_ok else None)

@@ -1,0 +1,337 @@
+"""Song selection and typed request parsing.
+
+Picks fitting songs by tempo, key, energy, mood, genre/subcategory tags,
+artist separation and repeat limits. Parses simple typed requests such as
+"fill 30 minutes with slow love songs, then lift into 90s dance hits, keep
+DJ lines light", "more OPM, less talk", "give me a bump after this song".
+"""
+from __future__ import annotations
+
+import math
+import random
+import re
+import time
+
+from .library import track_key
+
+KEY_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+MOOD_WORDS = {
+    "slow": "chill", "love": "chill", "lovesong": "chill", "romantic": "chill", "ballad": "chill",
+    "chill": "chill", "lounge": "chill", "mellow": "chill", "sad": "moody", "dark": "dark",
+    "upbeat": "upbeat", "dance": "upbeat", "party": "upbeat", "happy": "upbeat",
+    "hype": "upbeat", "club": "upbeat", "bump": "upbeat", "energy": "upbeat", "warm": "warm",
+}
+ENERGY_WORDS = {
+    "slow": 0.30, "love": 0.36, "ballad": 0.28, "chill": 0.32, "lounge": 0.34, "mellow": 0.35,
+    "dance": 0.78, "party": 0.80, "club": 0.80, "hits": 0.66, "upbeat": 0.72, "hype": 0.82,
+    "bump": 0.80, "energy": 0.78, "lift": 0.68,
+}
+def norm_title(title: str) -> str:
+    """Normalise a title for repeat checks (case and spacing only)."""
+    return re.sub(r"\s+", " ", (title or "").strip().lower())
+
+
+TERM_MAP = {
+    "opm": ["opm", "filipino", "pinoy"], "filipino": ["opm", "filipino", "pinoy"],
+    "pinoy": ["opm", "filipino", "pinoy"], "dance": ["dance", "club", "edm", "house", "disco"],
+    "rock": ["rock"], "pop": ["pop"], "rnb": ["rnb", "r&b"], "rap": ["hip hop", "hiphop", "rap"],
+    "hiphop": ["hip hop", "hiphop", "rap"], "country": ["country"], "jazz": ["jazz"],
+    "reggae": ["reggae"], "disco": ["disco"], "ballad": ["ballad", "slow", "love"],
+    "lovesong": ["love", "ballad", "romantic"], "hits": ["hits", "hit", "top"],
+    "90s": ["90s", "90's", "1990"], "80s": ["80s", "80's", "1980"], "70s": ["70s", "70's"],
+    "2000s": ["2000s", "2k"], "60s": ["60s", "60's"],
+}
+
+
+def _criteria_from_text(text: str) -> dict:
+    t = " " + text.lower().strip() + " "
+    crit = {"want_mood": None, "want_energy": None, "terms": [], "minutes": None,
+            "beat_match": True, "label": text.strip()}
+    if re.search(r"\bbeat[-\s]?match(?:ed)?\b|\bbeatmatch\b|\bsame tempo\b|\btempo[-\s]?match(?:ed)?\b", t):
+        crit["beat_match"] = True
+    for word, mood in MOOD_WORDS.items():
+        if re.search(r"\b" + re.escape(word) + r"s?\b", t):
+            crit["want_mood"] = mood
+            if word == "love":
+                crit["terms"].extend(["love", "ballad", "romantic"])
+            break
+    for word, en in ENERGY_WORDS.items():
+        if re.search(r"\b" + re.escape(word) + r"s?\b", t):
+            crit["want_energy"] = en
+            break
+    for word, terms in TERM_MAP.items():
+        if re.search(r"\b" + re.escape(word) + r"\b", t) or (word == "lovesong" and "love song" in t):
+            for term in terms:
+                if term not in crit["terms"]:
+                    crit["terms"].append(term)
+    return crit
+
+
+def parse_request(text: str) -> dict:
+    """Turn typed request text into segments plus flags (talk_light, bump, more_terms)."""
+    raw = (text or "").strip()
+    low = raw.lower()
+    out = {"segments": [], "talk_light": False, "bump": False, "ok": True, "text": raw, "count": None}
+    count_m = re.search(r"\b(\d{1,2})\s+(?:(?!\d)[a-z&'\-]+\s+){0,4}(?:songs?|tracks?)\b", low)
+    if count_m:
+        try:
+            out["count"] = max(1, min(50, int(count_m.group(1))))
+        except ValueError:
+            pass
+
+    if "less talk" in low or "keep dj lines light" in low or "keep lines light" in low or "lines light" in low:
+        out["talk_light"] = True
+    if re.search(r"\bbump\b", low) or "after this song" in low:
+        out["bump"] = True
+
+    more = re.findall(r"more\s+([a-z0-9'& ]+?)(?:\s*,\s*|\s+and\s+|$|\s+less\b|\s+keep\b)", low)
+    out["more_terms"] = []
+    for item in more:
+        item = item.strip()
+        if item in ("talk", "dj", "ads", "commercials"):
+            continue
+        for word in item.split():
+            out["more_terms"].extend(TERM_MAP.get(word, [word]))
+
+    m = re.search(r"fill\s+(\d+)\s*min(?:ute)?s?\s+with\s+(.+)", low)
+    if m:
+        minutes = int(m.group(1))
+        rest = m.group(2)
+        parts = re.split(r",?\s*\bthen\s+", rest, maxsplit=1)
+        seg1 = _criteria_from_text(parts[0])
+        seg1["minutes"] = minutes
+        if out["more_terms"]:
+            seg1["terms"] = list(dict.fromkeys(seg1["terms"] + out["more_terms"]))
+        out["segments"].append(seg1)
+        if len(parts) > 1:
+            seg2 = _criteria_from_text(parts[1])
+            seg2["minutes"] = 30
+            out["segments"].append(seg2)
+        return out
+
+    if out["bump"] and not re.search(r"\bmore\b", low):
+        seg = _criteria_from_text("upbeat bump")
+        seg["minutes"] = None
+        seg["single"] = True
+        out["segments"].append(seg)
+        return out
+
+    crit = _criteria_from_text(raw)
+    if out["more_terms"]:
+        crit["terms"] = list(dict.fromkeys(crit["terms"] + out["more_terms"]))
+    crit["minutes"] = None
+    out["segments"].append(crit)
+    if not crit["terms"] and not crit["want_mood"] and not crit["want_energy"]:
+        out["ok"] = bool(out["talk_light"] or out["bump"] or "less talk" in low)
+    return out
+
+
+def _key_compatible(a_key: str, b_key: str) -> float:
+    if not a_key or not b_key:
+        return 0.0
+    sa = a_key[-3:]
+    try:
+        na = KEY_NOTES.index(a_key[:-3])
+        nb = KEY_NOTES.index(b_key[:-3])
+        mode_a, mode_b = a_key[-3:], b_key[-3:]
+    except ValueError:
+        return 0.0
+    diff = min((na - nb) % 12, (nb - na) % 12)
+    if diff == 0:
+        return 1.0 if mode_a == mode_b else 0.8  # same or relative key
+    if diff == 1 and mode_a == mode_b:
+        return 0.5
+    if diff == 7 and mode_a == mode_b:
+        return 0.4
+    return 0.0
+
+
+def _track_text(track: dict, tags: dict | None) -> str:
+    parts = [track.get("genre") or "", track.get("subcategory") or "", track.get("category") or "",
+             track.get("title") or ""]
+    if tags:
+        parts += [tags.get("genre") or "", tags.get("mood") or "", tags.get("language") or ""]
+    return " ".join(parts).lower()
+
+
+def score_track(track: dict, analysis: dict | None, tags: dict | None, crit: dict,
+                current_analysis: dict | None, recent_artists: set[str], played_ids: set[int],
+                rng: random.Random) -> float | None:
+    """Higher is better. None means the track is not allowed."""
+    if track["id"] in played_ids:
+        return None
+    artist = (track.get("artist") or "").strip().lower()
+    if artist and artist in recent_artists:
+        return None
+    text = _track_text(track, tags)
+    score = rng.random() * 0.6
+    terms = crit.get("terms") or []
+    if terms:
+        hits = sum(1.0 for term in terms if term in text)
+        if hits == 0:
+            score -= 2.0
+        else:
+            score += 3.0 * min(hits, 2)
+    mood = (analysis or {}).get("mood") or (tags or {}).get("mood") or ""
+    if crit.get("want_mood") and mood == crit["want_mood"]:
+        score += 1.5
+    if analysis and analysis.get("energy") is not None:
+        e = float(analysis["energy"])
+        if crit.get("want_energy") is not None:
+            score += 2.5 * math.exp(-((e - crit["want_energy"]) ** 2) / 0.04)
+        elif current_analysis and current_analysis.get("energy") is not None:
+            ce = float(current_analysis["energy"])
+            score += 1.2 * math.exp(-((e - ce) ** 2) / 0.06)
+    if crit.get("beat_match", True) and analysis and current_analysis:
+        bpm = analysis.get("bpm") or 0.0
+        cbpm = current_analysis.get("bpm") or 0.0
+        if bpm and cbpm and analysis.get("bpm_conf", 0) > 0.45 and current_analysis.get("bpm_conf", 0) > 0.45:
+            score += 3.0 * math.exp(-abs(bpm - cbpm) / 8.0)
+        score += 0.9 * _key_compatible(analysis.get("key") or "", current_analysis.get("key") or "")
+    return score
+
+
+def load_pool(library) -> dict:
+    """Load the song pool once for a fill/build run (track list is big)."""
+    analyses = library.analysis_map()
+    tags = library.tags_map()
+    items = []
+    for tr in library.all_tracks():
+        key = track_key(tr["id"], tr["path"]) if tr.get("path") is not None else ""
+        items.append((tr, analyses.get(key), tags.get(key), key,
+                      (tr.get("artist") or "").strip().lower(), norm_title(tr.get("title") or "")))
+    return {"items": items, "analyses": analyses, "played": library.recent_plays(limit=1000)}
+
+
+def pick_next(library, settings: dict, crit: dict, current_track: dict | None,
+              current_analysis: dict | None, exclude_ids: set[int],
+              recent_artists: set[str], played_ids: set[int], rng: random.Random,
+              recent_titles: set[str] | None = None, pool: dict | None = None) -> dict | None:
+    if pool is None:
+        pool = load_pool(library)
+    items = pool["items"]
+    mixing = settings.get("mixing", {})
+    now = time.time()
+    # play history windows: track, artist and title each have their own minutes limit
+    repeat_minutes = max(0.0, float(mixing.get("repeat_minutes", 60) or 0))
+    artist_minutes = max(0.0, float(mixing.get("artist_repeat_minutes", 30) or 0))
+    title_minutes = max(0.0, float(mixing.get("title_repeat_minutes", 120) or 0))
+    recent_artists = {(a or "").strip().lower() for a in recent_artists if a}
+    played_ids = set(played_ids)
+    recent_titles = {norm_title(t) for t in (recent_titles or set()) if t}
+    max_window = max(repeat_minutes, artist_minutes, title_minutes) * 60.0
+    for p in pool["played"]:
+        age = now - (p.get("played_at") or 0.0)
+        if age > max_window:
+            break
+        if repeat_minutes and age < repeat_minutes * 60:
+            played_ids.add(p["track_id"])
+        artist = (p.get("artist") or "").strip().lower()
+        if artist_minutes and artist and age < artist_minutes * 60:
+            recent_artists.add(artist)
+        title = norm_title(p.get("title") or "")
+        if title_minutes and title and age < title_minutes * 60:
+            recent_titles.add(title)
+    if current_track:
+        played_ids.add(current_track["id"])
+        artist = (current_track.get("artist") or "").strip().lower()
+        if artist:
+            recent_artists.add(artist)
+        title = norm_title(current_track.get("title") or "")
+        if title:
+            recent_titles.add(title)
+    best, best_score = None, None
+    category_filter = str(crit.get("category") or "").strip().lower()
+    if category_filter == "all categories":
+        category_filter = ""
+    for tr, an, tg, key, artist, title in items:
+        if tr["id"] in exclude_ids or tr.get("song_type") not in (0, None):
+            continue  # music only; jingles/IDs handled later
+        if category_filter and (tr.get("category") or "").strip().lower() != category_filter:
+            continue
+        if title in recent_titles:
+            continue
+        s = score_track(tr, an, tg, crit, current_analysis, recent_artists, played_ids, rng)
+        if s is not None and (best_score is None or s > best_score):
+            best, best_score = tr, s
+    if best is None:
+        # relax artist/title history if nothing fits, but still avoid the same track and excluded songs
+        for tr, an, tg, key, artist, title in items:
+            if tr["id"] in exclude_ids or tr.get("song_type") not in (0, None) or tr["id"] in played_ids:
+                continue
+            if category_filter and (tr.get("category") or "").strip().lower() != category_filter:
+                continue
+            s = score_track(tr, an, tg, crit, current_analysis, set(), set(), rng)
+            if s is not None and (best_score is None or s > best_score):
+                best, best_score = tr, s
+    return best
+
+
+def track_length(track: dict, analysis: dict | None) -> float:
+    for v in ((analysis or {}).get("duration"), track.get("duration")):
+        if v:
+            return float(v)
+    return 210.0
+
+
+def build_queue(library, settings: dict, parsed: dict, current_track: dict | None,
+                current_analysis: dict | None, exclude_ids: set[int] | None = None,
+                max_songs: int = 60, count: int | None = None,
+                pool: dict | None = None) -> list[dict]:
+    """Pick songs for the parsed request. Returns track dicts in play order."""
+    rng = random.Random()
+    if pool is None:
+        pool = load_pool(library)
+    analyses = pool["analyses"]
+    exclude = set(exclude_ids or set())
+    queue: list[dict] = []
+    recent_artists: set[str] = set()
+    recent_titles: set[str] = set()
+    played_ids: set[int] = set()
+    current = current_track
+    cur_an = current_analysis
+    if current:
+        played_ids.add(current["id"])
+    segments = parsed.get("segments") or []
+    total_target = count if count is not None else parsed.get("count")
+    try:
+        total_target = max(1, min(50, int(total_target))) if total_target is not None else None
+    except (TypeError, ValueError):
+        total_target = None
+    for seg in segments:
+        minutes = seg.get("minutes")
+        budget = (minutes or 30) * 60.0
+        used = 0.0
+        single = bool(seg.get("single"))
+        seg_target = seg.get("songs")
+        if seg_target is None and total_target is not None and len(segments) == 1:
+            seg_target = total_target
+        if seg_target is not None:
+            try:
+                seg_target = max(1, min(50, int(seg_target)))
+            except (TypeError, ValueError):
+                seg_target = None
+        picked_for_seg = 0
+        while len(queue) < max_songs:
+            if seg_target is not None and picked_for_seg >= seg_target:
+                break
+            tr = pick_next(library, settings, seg, current, cur_an, exclude, recent_artists,
+                           played_ids, rng, recent_titles, pool=pool)
+            if tr is None:
+                break
+            queue.append(tr)
+            picked_for_seg += 1
+            exclude.add(tr["id"])
+            played_ids.add(tr["id"])
+            artist = (tr.get("artist") or "").strip().lower()
+            recent_artists.add(artist)
+            recent_titles.add(norm_title(tr.get("title") or ""))
+            key = track_key(tr["id"], tr["path"])
+            cur_an = analyses.get(key) or cur_an
+            current = tr
+            dur = track_length(tr, analyses.get(key))
+            used += dur
+            if single or (seg_target is None and used >= budget):
+                break
+    return queue
