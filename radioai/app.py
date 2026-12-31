@@ -1040,6 +1040,17 @@ class Controller:
         if index == 0:
             self._sync_prepared_next()
 
+    def queue_clear(self) -> None:
+        """Remove every song from the queue and drop the prepared next song."""
+        with self.lock:
+            self.queue.clear()
+        self._cancel_replan()
+        self._preparing_for = None
+        self._planned_next_id = None
+        self._requested_line_key = None
+        self.engine.clear_next()
+        self._emit("queue_changed", None)
+
     def queue_toggle_lock(self, index: int) -> None:
         with self.lock:
             if 0 <= index < len(self.queue):
@@ -1458,6 +1469,7 @@ class App:
         ttk.Label(head, text="QUEUE", style="Head.TLabel").pack(side="left")
         self.queue_count = ttk.Label(head, text="0 songs", style="Muted.TLabel")
         self.queue_count.pack(side="left", padx=(8, 0))
+        ttk.Button(head, text="Clear queue", command=self._queue_clear).pack(side="right")
 
         cols = ("pos", "title", "artist", "len", "bpm", "key", "mood", "cat", "src")
         self.tree = ttk.Treeview(f, columns=cols, show="headings", selectmode="browse")
@@ -2393,6 +2405,16 @@ class App:
         i = self._selected_queue_index()
         if i is not None:
             self.ctl.queue_remove(i)
+
+    def _queue_clear(self) -> None:
+        with self.ctl.lock:
+            n = len(self.ctl.queue)
+        if not n:
+            return
+        if not messagebox.askyesno("Clear queue", f"Remove all {n} songs from the queue?", parent=self.root):
+            return
+        self.ctl.queue_clear()
+        self.ticker_var.set("Queue cleared.")
 
     def _queue_lock(self) -> None:
         i = self._selected_queue_index()

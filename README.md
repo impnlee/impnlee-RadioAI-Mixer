@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.1.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.2.exe`.
 
 ## Updates
 
