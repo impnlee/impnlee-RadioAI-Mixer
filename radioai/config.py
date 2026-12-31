@@ -29,6 +29,7 @@ DEFAULTS = {
         "categories": [],         # RadioDJ categories that hold IDs / liners / sweepers
         "subcategories": [],
         "pre_subcategories": [],  # subcategories whose clips play at random before a station ID (never alone)
+        "pre_chance": 50,         # percent of station IDs that pair with a pre-ID clip (0-100)
     },
     "radiodj": {
         "host": "127.0.0.1",

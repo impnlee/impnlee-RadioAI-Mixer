@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.14.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.15.exe`.
 
 ## Library, queue and station IDs
 
@@ -29,7 +29,7 @@ The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.14.exe`.
 - "RadioDJ + AI settings" has "Queue fill selection": pick one or more categories and subcategories for Fill queue now and auto fill. Empty selection = all.
 - "Generate queue..." has the same category and subcategory lists for that build. When you select one category, the subcategory list shows only that category's subcategories. You can select more than one subcategory in it.
 - "AI DJ voice lines" can be turned off in the top bar, in settings, or in "Generate queue...". Music transitions and effects still play without the spoken DJ.
-- "Station IDs / liners / sweepers" in settings: select one or more categories and/or subcategories (Ctrl/Shift click) and set "every X songs". One item is inserted after every X songs in the queue. IDs play clean without DJ voice. IDs are added only when new songs are added to the queue. Tracks you move, remove, add or lock stay as you set them. IDs are known by RadioDJ song type or by the selected ID categories/subcategories, so a hand-added or moved ID also counts as an ID before it plays. You can also pick "pre-ID subcategories": each station ID is paired at random with one clip from that list before it, or plays alone. A pre-ID clip never plays alone and is never used as the station ID itself. A normal music track with the same subcategory name is not treated as a pre-ID clip: the clip must be an ID-type song or sit in a selected station ID category.
+- "Station IDs / liners / sweepers" in settings: select one or more categories and/or subcategories (Ctrl/Shift click) and set "every X songs". One item is inserted after every X songs in the queue. IDs play clean without DJ voice. IDs are added only when new songs are added to the queue. Tracks you move, remove, add or lock stay as you set them. IDs are known by RadioDJ song type or by the selected ID categories/subcategories, so a hand-added or moved ID also counts as an ID before it plays. You can also pick "pre-ID subcategories": each station ID is paired at random with one clip from that list before it, or plays alone. Set "Pair a pre-ID clip with a station ID" from 0 to 100 percent of the time (default 50). At 0 the pre-ID clips never play. At 100 every station ID gets a pre-ID clip before it. A pre-ID clip never plays alone and is never used as the station ID itself. A normal music track with the same subcategory name is not treated as a pre-ID clip: the clip must be an ID-type song or sit in a selected station ID category.
 - The auto queue size box takes any value from 1 to 200.
 - Analysis runs on the current song and every queued song. Only 2 workers run at a time to keep CPU and memory use low.
 

@@ -388,20 +388,33 @@ def pick_pre_id(settings: dict, exclude_ids: set[int], used_ids: list[int],
     return _pick_from(cands, exclude_ids, used_ids, rng)
 
 
-PRE_ID_CHANCE = 0.5  # chance that a station ID plays with a pre-ID clip before it
+PRE_ID_CHANCE = 0.5  # default chance that a station ID plays with a pre-ID clip before it
+
+
+def _pre_id_chance(settings: dict | None) -> float:
+    """Chance (0.0 to 1.0) that a station ID pairs with a pre-ID clip, from the saved percent."""
+    cfg = (settings or {}).get("station_ids") or {}
+    try:
+        pct = float(cfg.get("pre_chance", 50))
+    except (TypeError, ValueError):
+        pct = 50.0
+    return max(0.0, min(100.0, pct)) / 100.0
 
 
 def _append_id_with_pre(out: list[dict], cands: tuple[list[dict], list[dict]], exclude: set[int],
-                        used_ids: list[int], rng: random.Random) -> bool:
+                        used_ids: list[int], rng: random.Random,
+                        chance: float = PRE_ID_CHANCE) -> bool:
     """Add one station ID. At random, a pre-ID clip is added right before it.
 
+    `chance` is the probability (0.0 to 1.0) of pairing a pre-ID clip with the ID.
     A pre-ID clip never plays alone and is never used as the station ID itself.
-    Returns True when an ID was added."""
+    Returns True when an ID was added.
+    """
     id_cands, pre_cands = cands
     sid = _pick_from(id_cands, exclude, used_ids, rng)
     if not sid:
         return False
-    pre = _pick_from(pre_cands, exclude, used_ids, rng) if rng.random() < PRE_ID_CHANCE else None
+    pre = _pick_from(pre_cands, exclude, used_ids, rng) if rng.random() < chance else None
     if pre:
         pre_item = dict(pre)
         pre_item["_locked"] = False
@@ -445,12 +458,13 @@ def append_with_station_ids(queue: list[dict], new_tracks: list[dict], settings:
     if not new_tracks:
         return out
     cands: tuple[list[dict], list[dict]] | None = None
+    pre_chance = _pre_id_chance(settings)
 
     def add_id() -> bool:
         nonlocal cands
         if cands is None:
             cands = station_id_candidates(settings, pool)
-        return _append_id_with_pre(out, cands, exclude, used_ids, rng)
+        return _append_id_with_pre(out, cands, exclude, used_ids, rng, chance=pre_chance)
 
     # the songs at the tail already have X songs since the last ID (for example
     # after a manual ID removal): put the ID right after them, before new songs

@@ -2062,10 +2062,20 @@ class App:
         id_sub_frame, id_sub_lb = _make_dark_listbox(page, 5)
         id_sub_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_sub_lb, all_subs, ids_cfg.get("subcategories"))
-        ttk.Label(page, text="Pre-ID subcategories: at random, one plays right before a station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
+        ttk.Label(page, text="Pre-ID subcategories: at random, one can play right before a station ID (optional; Ctrl/Shift click for more)", foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(4, 0))
         id_pre_frame, id_pre_lb = _make_dark_listbox(page, 4)
         id_pre_frame.pack(fill="x", padx=16, pady=(2, 4))
         _fill_listbox(id_pre_lb, all_subs, ids_cfg.get("pre_subcategories"))
+        pre_row = ttk.Frame(page, style="TFrame")
+        pre_row.pack(anchor="w", fill="x", padx=16, pady=(0, 2))
+        ttk.Label(pre_row, text="Pair a pre-ID clip with a station ID", foreground=MUTED).pack(side="left")
+        try:
+            pre_chance0 = max(0, min(100, int(round(float(ids_cfg.get("pre_chance", 50))))))
+        except (TypeError, ValueError):
+            pre_chance0 = 50
+        id_pre_chance_var = tk.StringVar(value=str(pre_chance0))
+        ttk.Spinbox(pre_row, from_=0, to=100, increment=5, textvariable=id_pre_chance_var, width=5).pack(side="left", padx=(8, 4))
+        ttk.Label(pre_row, text="% of the time", foreground=MUTED).pack(side="left")
         ttk.Label(page, text="IDs play clean (no DJ voice over them) and repeat the pattern every X songs. "
                              "Each station ID plays either with a pre-ID clip before it or alone, picked at random. "
                              "Tracks in the pre-ID list never play alone and are never used as the ID itself.",
@@ -2222,10 +2232,15 @@ class App:
             new = load_settings()
             new.setdefault("mixing", {})["queue_categories"] = _listbox_selection(fill_cat_lb)
             new["mixing"]["queue_subcategories"] = _listbox_selection(fill_sub_lb)
+            try:
+                id_pre_chance = max(0, min(100, int(round(float(id_pre_chance_var.get() or pre_chance0)))))
+            except (TypeError, ValueError):
+                id_pre_chance = pre_chance0
             new["station_ids"] = {"enabled": bool(id_enabled_var.get()), "every": id_every,
                                   "categories": _listbox_selection(id_cat_lb),
                                   "subcategories": _listbox_selection(id_sub_lb),
-                                  "pre_subcategories": _listbox_selection(id_pre_lb)}
+                                  "pre_subcategories": _listbox_selection(id_pre_lb),
+                                  "pre_chance": id_pre_chance}
             new.setdefault("streaming", {})["nowplaying_file"] = (
                 vars_["nowplaying_file"].get().strip() or "data/nowplaying.txt")
             new.setdefault("audio", {})
