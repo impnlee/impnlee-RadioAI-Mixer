@@ -131,6 +131,79 @@ LIGHT_FIL = [
 ]
 
 
+# Mood lines: energetic lines for upbeat songs, soft lines for slow songs.
+ENERGY = [
+    "Turn it up! {artist} with {title}, here on {station}!",
+    "Let's go! {artist} is bringing the heat with {title}!",
+    "Get on your feet — {artist} and {title} on {station}!",
+    "This one is loud and proud — {artist} with {title}!",
+    "Feel the beat! {artist} with {title}, right here on {station}!",
+    "Wake up the speakers — {artist} and {title} on {station}!",
+    "Hands up! {artist} and {title}, keeping the party going on {station}!",
+    "More energy coming — {artist} with {title}!",
+    "Let's keep it pumping — {artist} and {title}, here on {station}!",
+    "Feel-good and full of energy — {artist} with {title} on {station}!",
+]
+CHILL = [
+    "Take it slow — {artist} with {title}, here on {station}.",
+    "Relax and unwind with {artist} and {title} on {station}.",
+    "Ease into the night — {artist} and {title}, right here on {station}.",
+    "Soft and smooth — {artist} with {title}, here on {station}.",
+    "Breathe easy and enjoy {artist} with {title}.",
+    "A little calm for your day — {artist} and {title} on {station}.",
+    "Let the music soothe you — {artist} with {title}.",
+    "Slow down and stay a while — {artist} and {title} on {station}.",
+    "Easy does it — {artist} with {title}, here on {station}.",
+    "Peaceful and gentle — {artist} and {title} on {station}.",
+]
+ENERGY_FIL = [
+    "Tara na, gisingin natin ang gabi! Si {artist} kasama ang {title}, dito sa {station}!",
+    "Itodo na natin — {artist} at {title}, dito sa {station}!",
+    "Lakasan pa natin ang volume — {artist} at {title} sa {station}!",
+    "Sige, sayaw na! Si {artist} ang may {title}, dito sa {station}!",
+    "Init na init — {artist} at {title}, dito sa {station}!",
+    "Heto na ang malakas na tugtog — {artist} kasama ang {title} sa {station}!",
+]
+CHILL_FIL = [
+    "Dahan-dahan lang — si {artist} kasama ang {title}, dito sa {station}.",
+    "Relax lang tayo — pakinggan natin si {artist} at ang {title} sa {station}.",
+    "Isang malambing na kanta — {artist} at {title}, dito sa {station}.",
+    "Pahinga muna — si {artist} ang may {title} para sa iyo.",
+    "Kalmado lang — {artist} at {title}, dito sa {station}.",
+    "Humanda sa isang banayad na tugtog — {artist} kasama ang {title} sa {station}.",
+]
+
+
+def line_mood(energy=None, mood: str = "", bpm=None) -> str:
+    """Return 'energy' for upbeat songs, 'chill' for slow songs, '' when not clear."""
+    e = None
+    try:
+        if energy is not None and energy != "":
+            e = max(0.0, min(1.0, float(energy)))
+    except (TypeError, ValueError):
+        e = None
+    m = str(mood or "").strip().lower()
+    try:
+        b = float(bpm) if bpm not in (None, "") else None
+    except (TypeError, ValueError):
+        b = None
+    if e is not None:
+        if e >= 0.62:
+            return "energy"
+        if e <= 0.40:
+            return "chill"
+    if m == "upbeat":
+        return "energy"
+    if m in ("chill", "moody"):
+        return "chill"
+    if b is not None and b > 0:
+        if b >= 118:
+            return "energy"
+        if b <= 90:
+            return "chill"
+    return ""
+
+
 def is_filipino_voice(engine: str, voice: str) -> bool:
     """True when the voice is a Filipino / Tagalog voice (Piper tl_PH or fil / tagalog names)."""
     if str(engine or "").lower() == "kokoro":
@@ -152,26 +225,36 @@ def _strip_parenthetical(text: str) -> str:
 
 def template_line_ex(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
                      avoid: str | None = None, avoid_template: str | None = None,
-                     lang: str = "en") -> tuple[str, str]:
+                     lang: str = "en", vibe: str = "") -> tuple[str, str]:
     """Make a DJ line and return (line, template). Avoids the last template when possible.
 
     lang "fil" gives Filipino (Tagalog) lines; anything else gives English lines.
+    vibe "energy" gives energetic lines for upbeat songs, "chill" gives slow,
+    relaxed lines for slow songs, "" uses the general lines.
     """
     filipino = str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog")
+    vibe = str(vibe or "").strip().lower()
     artist = _strip_parenthetical(_clean(artist)) or ("paborito mong artist" if filipino else "your favourite artist")
     title = _strip_parenthetical(_clean(title)) or ("itong kanta" if filipino else "this track")
     rng = rng or random
+    mood_pool = None
+    if vibe == "energy":
+        mood_pool = ENERGY_FIL if filipino else ENERGY
+    elif vibe == "chill":
+        mood_pool = CHILL_FIL if filipino else CHILL
     if filipino:
         if light:
             pool = LIGHT_FIL
         elif rng.random() < 0.25:
             pool = LOCAL_FIL
         else:
-            pool = GENERIC_FIL
+            pool = mood_pool or GENERIC_FIL
     elif light:
         pool = LIGHT
     elif rng.random() < 0.25:
         pool = LOCAL  # about every fourth line has a Naga City / Bicol Region shout-out
+    elif mood_pool:
+        pool = mood_pool
     else:
         words = re.findall(r"[a-z]+", title.lower())
         matched = [line for w in words if w in WORDPLAY for line in WORDPLAY[w]]
@@ -190,13 +273,13 @@ def template_line_ex(artist: str, title: str, light: bool = False, rng: random.R
 
 def template_line(artist: str, title: str, light: bool = False, rng: random.Random | None = None,
                   avoid: str | None = None, avoid_template: str | None = None,
-                  lang: str = "en") -> str:
+                  lang: str = "en", vibe: str = "") -> str:
     """Make a DJ line. Each call picks a new phrase; avoid is the previous line if any."""
-    return template_line_ex(artist, title, light, rng, avoid, avoid_template, lang)[0]
+    return template_line_ex(artist, title, light, rng, avoid, avoid_template, lang, vibe)[0]
 
 
 def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, timeout: float = 6.0,
-                lang: str = "en") -> str | None:
+                lang: str = "en", vibe: str = "") -> str | None:
     """Ask a local Ollama model for a short DJ line. Returns None on any failure."""
     if not url or not model:
         return None
@@ -205,6 +288,11 @@ def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, 
     next_title = _strip_parenthetical(_clean(next_title)) or "this track"
     language = ("Write the line in Filipino (Tagalog), natural for a radio DJ in Naga City. "
                 if str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog") else "")
+    vibe_key = str(vibe or "").strip().lower()
+    feel = ("The song is upbeat: make the line energetic, lively and full of energy. "
+            if vibe_key == "energy" else
+            "The song is slow: make the line calm, slow, relaxed and chill. "
+            if vibe_key == "chill" else "")
     prompt = (
         "You are a fun radio DJ on X FM Naga, Philippines. Write one short spoken DJ line, "
         "maximum 18 words, with a light pun on the song title or artist name. "
@@ -212,7 +300,7 @@ def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, 
         "Name the station only as 'X FM Naga' (or 'X FM Naga, Philippines'); "
         "never mention other stations or brands. "
         "About every fourth line, add a warm mention of Naga City or the Bicol Region. "
-        + language +
+        + language + feel +
         "Reply with the spoken line only, no quotes, no slogan."
     )
     body = json.dumps({"model": model, "prompt": prompt, "stream": False, "options": {"temperature": 0.8}}).encode()
@@ -527,8 +615,10 @@ class AIDJ:
             self.voices[key] = meta
         return meta
 
-    def request(self, track_key: str, artist: str, title: str, next_title: str = "") -> None:
-        self._q.put({"key": track_key, "artist": artist, "title": title, "next": next_title})
+    def request(self, track_key: str, artist: str, title: str, next_title: str = "",
+                energy=None, mood: str = "", bpm=None) -> None:
+        self._q.put({"key": track_key, "artist": artist, "title": title, "next": next_title,
+                     "energy": energy, "mood": mood, "bpm": bpm})
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -559,13 +649,16 @@ class AIDJ:
         light = bool(cfg.get("lines_light"))
         # Filipino voices get Filipino lines; Kokoro and English Piper voices get English lines
         line_lang = "fil" if is_filipino_voice(engine, voice) else "en"
+        # Upbeat songs get energetic lines; slow songs get slow, relaxed lines
+        line_vibe = line_mood(job.get("energy"), job.get("mood") or "", job.get("bpm"))
         line: str | None = None
         if not light and cfg.get("ollama_model"):
             line = ollama_line(job["artist"], job["title"], job["next"],
-                               cfg.get("ollama_url", ""), cfg["ollama_model"], lang=line_lang)
+                               cfg.get("ollama_url", ""), cfg["ollama_model"], lang=line_lang, vibe=line_vibe)
         if not line:
             line, template = template_line_ex(job["artist"], job["title"], light, avoid=old_line,
-                                              avoid_template=self._last_template, lang=line_lang)
+                                              avoid_template=self._last_template, lang=line_lang,
+                                              vibe=line_vibe)
             self._last_template = template
         want_voice = bool(cfg.get("voice_enabled", True) and voice)
         if want_voice:

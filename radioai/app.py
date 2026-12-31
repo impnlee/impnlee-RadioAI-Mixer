@@ -1075,8 +1075,11 @@ class Controller:
                 else:
                     following = q[0] if q else None
             nkey = track_key(nxt["id"], nxt.get("path") or "")
+            nan = self.analysis_of(nxt) or {}
             self.ai.request(nkey, nxt.get("artist") or "", nxt.get("title") or "",
-                            following.get("title") if following else "")
+                            following.get("title") if following else "",
+                            energy=nan.get("energy"), mood=nan.get("mood") or "",
+                            bpm=nan.get("bpm"))
             self._requested_line_key = nkey
 
     def _queue_dj_line(self, track: dict | None) -> None:
@@ -1100,7 +1103,9 @@ class Controller:
         if is_station_id_track(track, self.settings):
             return
         key = track_key(track["id"], track.get("path") or "")
-        self.ai.request(key, track.get("artist") or "", track.get("title") or "", next_title)
+        an = self.analysis_of(track) or {}
+        self.ai.request(key, track.get("artist") or "", track.get("title") or "", next_title,
+                        energy=an.get("energy"), mood=an.get("mood") or "", bpm=an.get("bpm"))
 
     # ---------- user queue actions ----------
     def add_to_queue(self, track: dict) -> None:
