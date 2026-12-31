@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.0.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.1.exe`.
 
 ## Updates
 
@@ -29,6 +29,11 @@ If a newer version is out, the top bar button changes to "Install update vX".
 Press it to download the new installer, install it, and start the app again.
 Windows asks for admin rights during the install.
 The update installs into the folder where the app is installed now.
+The same check looks at the voice engines: Kokoro and Piper.
+It asks PyPI for the latest engine package version, the Kokoro-ONNX GitHub releases for newer model files, and Hugging Face for newer Piper voice files.
+If newer voice model files are out, the button changes to "Update voices".
+Press it to download the new files into `data/tts/`, then restart the app.
+A newer engine package version is shown in the check result; it comes with the next app update.
 You can turn the startup check off in "RadioDJ + AI settings", or check by hand with "Check updates".
 
 ## Data folder

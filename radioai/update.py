@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__
+from .ai_dj import KOKORO_DIR, KOKORO_MODEL, KOKORO_VOICES, PIPER_DIR, list_piper_voices
 from .config import DATA_DIR
 
 GITHUB_REPO = "impnlee/impnlee-RadioAI-Mixer"
@@ -22,6 +24,16 @@ LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases/latest"
 INSTALLER_PREFIX = "impnlee-RadioAI-Mixer-Setup-"
 USER_AGENT = f"impnlee-RadioAI-Mixer/{__version__}"
+
+# Voice engines: PyPI gives the latest engine package; model files come from
+# the Kokoro-ONNX GitHub releases and the Piper voices Hugging Face repo.
+ENGINE_PACKAGES = {"kokoro": "kokoro-onnx", "piper": "piper-tts"}
+KOKORO_RELEASES_URL = "https://api.github.com/repos/thewh1teagle/kokoro-onnx/releases"
+PIPER_HF_API = "https://huggingface.co/api/models/rhasspy/piper-voices?blobs=true"
+PIPER_HF_RESOLVE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+_KOKORO_MODEL_TAG = re.compile(r"^model-files-v(\d+(?:\.\d+)*)$")
+_KOKORO_ONNX = re.compile(r"^kokoro-v\d+(?:\.\d+)?\.onnx$")
+_KOKORO_VOICE_BIN = re.compile(r"^voices-v\d+(?:\.\d+)?\.bin$")
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -81,7 +93,187 @@ def check_latest(timeout: float = 10.0) -> dict:
         "asset_name": str(asset.get("name")) if asset else "",
         "asset_url": str(asset.get("browser_download_url")) if asset else "",
         "asset_size": int(asset.get("size") or 0) if asset else 0,
+        "tts": check_tts(timeout=timeout),
     }
+
+
+# ---------------------------------------------------------------- Piper and Kokoro checks
+def _http_json(url: str, timeout: float = 10.0):
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def installed_package_version(name: str) -> str:
+    try:
+        from importlib.metadata import version
+        return str(version(name) or "")
+    except Exception:
+        return ""
+
+
+def _pypi_latest(pkg: str, timeout: float) -> str:
+    try:
+        data = _http_json(f"https://pypi.org/pypi/{pkg}/json", timeout=timeout)
+        return str((data.get("info") or {}).get("version") or "")
+    except Exception:
+        return ""
+
+
+def _engine_entry(key: str, name: str, timeout: float) -> dict:
+    pkg = ENGINE_PACKAGES[key]
+    installed = installed_package_version(pkg)
+    latest = _pypi_latest(pkg, timeout)
+    entry = {
+        "name": name,
+        "package": pkg,
+        "installed": installed,
+        "latest": latest,
+        "engine_newer": bool(latest and installed and is_newer(latest, installed)),
+        "ready": False,
+        "models_newer": False,
+        "files": [],
+        "error": "",
+    }
+    return entry
+
+
+def _check_kokoro(timeout: float) -> dict:
+    entry = _engine_entry("kokoro", "Kokoro", timeout)
+    entry["ready"] = KOKORO_MODEL.exists() and KOKORO_VOICES.exists()
+    try:
+        releases = _http_json(KOKORO_RELEASES_URL, timeout=timeout)
+    except Exception as exc:
+        entry["error"] = str(exc)[:160]
+        return entry
+    best, best_ver = None, ()
+    for rel in releases if isinstance(releases, list) else []:
+        m = _KOKORO_MODEL_TAG.match(str((rel or {}).get("tag_name") or ""))
+        if not m:
+            continue
+        ver = parse_version(m.group(1))
+        if best is None or ver > best_ver:
+            best, best_ver = rel, ver
+    if best is None or not entry["ready"]:
+        return entry
+    entry["model_version"] = ".".join(str(x) for x in best_ver)
+    assets = {str(a.get("name") or ""): a for a in (best.get("assets") or [])}
+    local = {KOKORO_MODEL.name: KOKORO_MODEL, KOKORO_VOICES.name: KOKORO_VOICES}
+    names = []
+    onnx = sorted((n for n in assets if _KOKORO_ONNX.match(n)), key=parse_version)
+    if onnx:
+        names.append(onnx[-1])
+    bins = sorted((n for n in assets if _KOKORO_VOICE_BIN.match(n)), key=parse_version)
+    if bins:
+        names.append(bins[-1])
+    for name in names:
+        dest = local.get(name)
+        if dest is None or not dest.exists():
+            continue
+        asset = assets[name]
+        size = int(asset.get("size") or 0)
+        if size and dest.stat().st_size != size:
+            entry["files"].append({
+                "engine": "kokoro", "name": name,
+                "url": str(asset.get("browser_download_url") or ""),
+                "size": size, "dest": str(dest),
+            })
+    entry["models_newer"] = bool(entry["files"])
+    return entry
+
+
+def _check_piper(timeout: float) -> dict:
+    entry = _engine_entry("piper", "Piper", timeout)
+    voices = list_piper_voices()
+    entry["ready"] = bool(voices)
+    entry["voice_count"] = len(voices)
+    if not voices:
+        return entry
+    try:
+        data = _http_json(PIPER_HF_API, timeout=max(timeout, 20.0))
+    except Exception as exc:
+        entry["error"] = str(exc)[:160]
+        return entry
+    siblings = {}
+    for s in (data.get("siblings") or []) if isinstance(data, dict) else []:
+        path = str((s or {}).get("rfilename") or "")
+        if path:
+            siblings[path] = s
+    for voice in voices:
+        for ext in (".onnx", ".onnx.json"):
+            local = PIPER_DIR / (voice + ext)
+            if not local.exists():
+                continue
+            suffix = "/" + voice + ext
+            match = next((s for p, s in siblings.items() if p.endswith(suffix)), None)
+            if match is None:
+                continue
+            size = int(match.get("size") or 0)
+            if size and local.stat().st_size != size:
+                entry["files"].append({
+                    "engine": "piper", "name": voice + ext,
+                    "url": PIPER_HF_RESOLVE + str(match.get("rfilename") or ""),
+                    "size": size, "dest": str(local),
+                })
+    entry["models_newer"] = bool(entry["files"])
+    return entry
+
+
+def check_tts(timeout: float = 10.0) -> dict:
+    """Check Kokoro and Piper engine packages and model files. Never raises."""
+    out = {}
+    for key, fn in (("kokoro", _check_kokoro), ("piper", _check_piper)):
+        try:
+            out[key] = fn(timeout)
+        except Exception as exc:
+            out[key] = {
+                "name": key.title(), "package": ENGINE_PACKAGES[key], "installed": "", "latest": "",
+                "engine_newer": False, "ready": False, "models_newer": False, "files": [],
+                "error": str(exc)[:160],
+            }
+    return out
+
+
+def tts_updates_from(info: dict) -> list[dict]:
+    """Voice model files to download when an update check found newer model files."""
+    files: list[dict] = []
+    tts = info.get("tts") or {}
+    for key in ("kokoro", "piper"):
+        files.extend((tts.get(key) or {}).get("files") or [])
+    return files
+
+
+def describe_tts(tts: dict) -> str:
+    """Short lines for a dialog: engine versions and model file status."""
+    lines = []
+    for key in ("kokoro", "piper"):
+        e = tts.get(key) or {}
+        if not e:
+            continue
+        name = str(e.get("name") or key.title())
+        inst = str(e.get("installed") or "")
+        latest = str(e.get("latest") or "")
+        if latest and e.get("engine_newer"):
+            engine = f"engine {inst or '?'} (new version {latest} exists; it comes with the next app update)"
+        elif latest:
+            engine = f"engine {inst or latest} is up to date"
+        elif inst:
+            engine = f"engine {inst} (version check failed)"
+        else:
+            engine = "engine version unknown"
+        if e.get("error"):
+            model = f"model check failed ({e.get('error')})"
+        elif not e.get("ready"):
+            model = "models not installed"
+        elif e.get("models_newer"):
+            model = "model update available"
+        else:
+            model = "models are up to date"
+        lines.append(f"{name}: {engine}; {model}.")
+    return "\n".join(lines)
 
 
 def download(url: str, dest: Path, progress: Callable[[int, int], None] | None = None,

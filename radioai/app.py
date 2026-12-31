@@ -29,7 +29,8 @@ from .engine import Engine, default_output_index, list_output_devices
 from .library import Library, track_key
 from .radiodj import RadioDJError, RadioDJReader
 from .selector import build_queue, load_pool, norm_title, parse_request, pick_next, track_length
-from .update import RELEASES_PAGE, check_latest, download as download_update, launch_installer, updates_dir
+from .update import (RELEASES_PAGE, check_latest, describe_tts, download as download_update,
+                     launch_installer, tts_updates_from, updates_dir)
 from . import __version__
 
 # ---- colours (dark radio/DJ look) ----
@@ -777,6 +778,7 @@ class Controller:
 
     def stop(self) -> None:
         self._cancel_replan()
+        self._emit("ticker", "Stopping: music fades out...")
         self.engine.stop()
         self.current = None
         self._preparing_for = None
@@ -1262,6 +1264,7 @@ class App:
         self._update_checking = False
         self._update_downloading = False
         self._update_manual = False
+        self._tts_updates: list[dict] = []
         self._build_style()
         self._build_ui()
         self._refresh_queue()
@@ -1856,14 +1859,13 @@ class App:
         ttk.Label(page, text="Updates", foreground=ACCENT,
                   font=("Segoe UI Semibold", 11)).pack(anchor="w", padx=16, pady=(12, 0))
         auto_update_var = tk.BooleanVar(value=bool(self.settings.get("updates", {}).get("auto_check", True)))
-        ttk.Checkbutton(page, text="Check GitHub for updates when the app starts",
+        ttk.Checkbutton(page, text="Check GitHub for app, Kokoro and Piper updates when the app starts",
                         variable=auto_update_var).pack(anchor="w", padx=16, pady=(4, 0))
         ttk.Label(page, text=f"Version {__version__}. The installer updates the app in its current folder.",
                   foreground=MUTED, wraplength=480, justify="left").pack(anchor="w", padx=16, pady=(2, 0))
 
         status = tk.StringVar(value="")
         ttk.Label(win, textvariable=status, foreground=ACCENT_2, wraplength=480).pack(side="bottom", anchor="w", padx=16, pady=(4, 0))
-        body.pack(side="top", fill="both", expand=True)
 
         dialog_state = {"seq": 0, "closed": False}
 
@@ -2084,6 +2086,7 @@ class App:
         bar.pack(side="bottom", fill="x", padx=16, pady=12)
         ttk.Button(bar, text="Test connection", command=test).pack(side="left")
         ttk.Button(bar, text="Save & sync", style="Accent.TButton", command=save).pack(side="right")
+        body.pack(side="top", fill="both", expand=True)
 
     def _sync_category_options(self, selected: set[str]) -> list[str]:
         """Category names for the settings check boxes: cached RadioDJ list, local cache and current picks."""
@@ -2155,7 +2158,7 @@ class App:
 
     def _play(self) -> None:
         snap = self.ctl.engine.snapshot()
-        if snap["playing"]:
+        if snap["playing"] and not snap.get("stopping"):
             return
         self.ctl.play_next_manual()
 
@@ -2166,12 +2169,46 @@ class App:
         win = tk.Toplevel(self.root)
         win.title("Generate queue")
         win.configure(bg=BG)
-        win.geometry("560x620")
-        win.minsize(520, 560)
+        win.geometry("600x680")
+        win.minsize(540, 480)
         win.transient(self.root)
         win.grab_set()
-        page = ttk.Frame(win, padding=16)
-        page.pack(fill="both", expand=True)
+
+        state = {"busy": False, "closed": False, "win": win,
+                 "status": tk.StringVar(value="Ready. Generation runs in the background."),
+                 "buttons": []}
+        status_var = state["status"]
+
+        # The button bar is packed before the scrollable body, so it is never cut off.
+        bar = ttk.Frame(win, padding=(16, 8, 16, 12))
+        bar.pack(side="bottom", fill="x")
+        ttk.Label(bar, textvariable=status_var, foreground=ACCENT_2, wraplength=540,
+                  justify="left").pack(anchor="w", pady=(0, 8))
+        btn_row = ttk.Frame(bar)
+        btn_row.pack(fill="x")
+        ttk.Button(btn_row, text="Cancel", command=lambda: close_dialog()).pack(side="left")
+        add_btn = ttk.Button(btn_row, text="Add to queue", command=lambda: run(False, False))
+        add_btn.pack(side="right", padx=(6, 0))
+        play_btn = ttk.Button(btn_row, text="Replace queue & play", style="Accent.TButton",
+                              command=lambda: run(True, True))
+        play_btn.pack(side="right")
+
+        body = ttk.Frame(win)
+        body.pack(side="top", fill="both", expand=True)
+        canvas = tk.Canvas(body, bg=BG, highlightthickness=0)
+        vbar = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        page = ttk.Frame(canvas, padding=16)
+        page_id = canvas.create_window((0, 0), window=page, anchor="nw")
+        page.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(page_id, width=e.width))
+
+        def _wheel(e):
+            canvas.yview_scroll(-int(e.delta / 120), "units")
+        canvas.bind("<Enter>", lambda e: canvas.bind_all("<MouseWheel>", _wheel))
+        canvas.bind("<Leave>", lambda e: canvas.unbind_all("<MouseWheel>"))
         ttk.Label(page, text="Generate queue", foreground=ACCENT,
                   font=("Segoe UI Semibold", 13)).pack(anchor="w")
         ttk.Label(page, text="Build a queue from a written prompt, a RadioDJ category, or beat-matched songs. "
@@ -2230,43 +2267,41 @@ class App:
             _cur_vs = "start"
         gen_vs_var = tk.StringVar(value=VOICE_START_LABELS[_cur_vs])
         ttk.Combobox(vs_row, textvariable=gen_vs_var, state="readonly",
-                     values=list(VOICE_START_LABELS.values()), width=24).pack(side="left", padx=(8, 0))
-        fx_row = ttk.Frame(page)
-        fx_row.pack(anchor="w", fill="x", pady=(6, 0))
+                     values=list(VOICE_START_LABELS.values()), width=28).pack(side="left", padx=(8, 0))
         _mx0 = self.settings.get("mixing", {})
         _pre0 = str(_mx0.get("pre_fx", "off") or "off").lower()
         _post0 = str(_mx0.get("post_fx", "off") or "off").lower()
         gen_pre_var = tk.StringVar(value=PRE_FX_LABELS.get(_pre0, PRE_FX_LABELS["off"]))
         gen_post_var = tk.StringVar(value=POST_FX_LABELS.get(_post0, POST_FX_LABELS["off"]))
-        ttk.Label(fx_row, text="Before mix", foreground=MUTED).pack(side="left")
-        ttk.Combobox(fx_row, textvariable=gen_pre_var, state="readonly",
-                     values=list(PRE_FX_LABELS.values()), width=19).pack(side="left", padx=(6, 10))
-        ttk.Label(fx_row, text="After voice", foreground=MUTED).pack(side="left")
-        ttk.Combobox(fx_row, textvariable=gen_post_var, state="readonly",
-                     values=list(POST_FX_LABELS.values()), width=22).pack(side="left", padx=(6, 0))
+        pre_row = ttk.Frame(page)
+        pre_row.pack(anchor="w", fill="x", pady=(6, 0))
+        ttk.Label(pre_row, text="Effect before mix", foreground=MUTED).pack(side="left")
+        ttk.Combobox(pre_row, textvariable=gen_pre_var, state="readonly",
+                     values=list(PRE_FX_LABELS.values()), width=28).pack(side="left", padx=(8, 0))
+        post_row = ttk.Frame(page)
+        post_row.pack(anchor="w", fill="x", pady=(4, 0))
+        ttk.Label(post_row, text="Effect after voice", foreground=MUTED).pack(side="left")
+        ttk.Combobox(post_row, textvariable=gen_post_var, state="readonly",
+                     values=list(POST_FX_LABELS.values()), width=27).pack(side="left", padx=(8, 0))
         gen_rand_var = tk.BooleanVar(value=bool(self.settings.get("mixing", {}).get("random_effects", True)))
         rand_row = ttk.Frame(page)
         rand_row.pack(anchor="w", fill="x", pady=(6, 0))
         ttk.Checkbutton(rand_row, text="Randomize effects per transition (some on, some off)",
                         variable=gen_rand_var).pack(side="left")
-        ttk.Label(rand_row, text="Chance on (%)", foreground=MUTED).pack(side="left", padx=(10, 0))
+        chance_row = ttk.Frame(page)
+        chance_row.pack(anchor="w", fill="x", pady=(4, 0))
+        ttk.Label(chance_row, text="Random effects on chance (%)", foreground=MUTED).pack(side="left")
         try:
             _chance0 = int(round(max(0.0, min(100.0, float(_mx0.get("random_effects_chance", 70))))))
         except (TypeError, ValueError):
             _chance0 = 70
         gen_chance_var = tk.StringVar(value=str(_chance0))
-        ttk.Spinbox(rand_row, from_=0, to=100, increment=5, textvariable=gen_chance_var, width=5).pack(side="left", padx=(6, 0))
+        ttk.Spinbox(chance_row, from_=0, to=100, increment=5, textvariable=gen_chance_var, width=5).pack(side="left", padx=(8, 0))
         gen_dynfade_var = tk.BooleanVar(value=bool(self.settings.get("mixing", {}).get("dynamic_fades", True)))
         ttk.Checkbutton(page, text="Dynamic music fades before and after transitions",
                         variable=gen_dynfade_var).pack(anchor="w", pady=(6, 0))
         ttk.Checkbutton(page, text="Transition effects (beat blend, bass swap, echo, loop roll)",
                         variable=eff_var).pack(anchor="w", pady=(6, 0))
-        status_var = tk.StringVar(value="Ready. Generation runs in the background.")
-        ttk.Label(page, textvariable=status_var, foreground=ACCENT_2, wraplength=500, justify="left").pack(
-            anchor="w", pady=(12, 0))
-
-        state = {"busy": False, "closed": False, "win": win, "status": status_var, "buttons": []}
-
         def close_dialog() -> None:
             state["closed"] = True
             try:
@@ -2325,13 +2360,6 @@ class App:
 
             threading.Thread(target=job, name="queue-generator", daemon=True).start()
 
-        bar = ttk.Frame(win)
-        bar.pack(side="bottom", fill="x", padx=16, pady=12)
-        ttk.Button(bar, text="Cancel", command=close_dialog).pack(side="left")
-        add_btn = ttk.Button(bar, text="Add to queue", command=lambda: run(False, False))
-        add_btn.pack(side="right", padx=(6, 0))
-        play_btn = ttk.Button(bar, text="Replace queue & play", style="Accent.TButton", command=lambda: run(True, True))
-        play_btn.pack(side="right")
         state["buttons"] = [add_btn, play_btn]
         win.protocol("WM_DELETE_WINDOW", close_dialog)
 
@@ -2716,6 +2744,23 @@ class App:
             self.update_btn.configure(text="Check updates", state="normal")
             self.ticker_var.set(f"Update download failed: {data}")
             messagebox.showerror("Install update", f"Download failed.\n\n{data}\n\nYou can download it from {RELEASES_PAGE}", parent=self.root)
+        elif kind == "tts_update_progress":
+            self.ticker_var.set(f"Downloading voice model update... {int(data)}%")
+        elif kind == "tts_update_done":
+            self._update_downloading = False
+            self._tts_updates = []
+            self.update_btn.configure(text="Check updates", state="normal")
+            self.ticker_var.set("Voice model updates installed. Restart the app to use them.")
+            messagebox.showinfo("Update voices", "Voice model updates are installed.\nRestart the app to use the new files.", parent=self.root)
+        elif kind == "tts_update_failed":
+            self._update_downloading = False
+            self.update_btn.configure(text="Update voices" if self._tts_updates else "Check updates", state="normal")
+            self.ticker_var.set(f"Voice model update failed: {data}")
+            messagebox.showerror(
+                "Update voices",
+                f"Voice model update failed.\n\n{data}\n\nClose the app, start it again, "
+                "then run the update again. A model in use can block the file replace.",
+                parent=self.root)
         elif kind == "error":
             self.ticker_var.set(str(data))
         elif kind == "analysis_status":
@@ -2830,7 +2875,7 @@ class App:
         self._update_manual = bool(manual)
         if manual:
             self.update_btn.configure(text="Checking...", state="disabled")
-            self.ticker_var.set("Checking GitHub for the latest version...")
+            self.ticker_var.set("Checking GitHub and voice engines (Kokoro, Piper) for updates...")
 
         def job() -> None:
             info = check_latest()
@@ -2843,6 +2888,9 @@ class App:
         if info and info.get("newer") and info.get("asset_url"):
             self._ask_install_update(info)
             return
+        if self._tts_updates:
+            self._ask_tts_update()
+            return
         self._check_updates(manual=True)
 
     def _handle_update_checked(self, info: dict) -> None:
@@ -2854,17 +2902,76 @@ class App:
             if manual:
                 messagebox.showinfo("Check updates", f"Could not check for updates.\n\n{info.get('error', '')}\n\nRelease page: {RELEASES_PAGE}", parent=self.root)
             return
+        tts_text = describe_tts(info.get("tts") or {})
+        tts_updates = tts_updates_from(info)
         if info.get("newer") and info.get("asset_url"):
             self._update_info = info
+            self._tts_updates = []
             self.update_btn.configure(text=f"Install update v{info.get('version')}", state="normal")
             self.ticker_var.set(f"Update available: v{info.get('version')} (you have v{__version__}). Press Install update.")
             if manual:
                 self._ask_install_update(info)
             return
         self._update_info = None
+        self._tts_updates = tts_updates
+        if tts_updates:
+            names = sorted({str(f.get("name") or "") for f in tts_updates})
+            self.update_btn.configure(text="Update voices", state="normal")
+            self.ticker_var.set(f"Voice model updates available: {', '.join(names)}. Press Update voices.")
+            if manual:
+                self._ask_tts_update(header=f"You have the latest app version (v{__version__}).\n\n{tts_text}")
+            return
         self.update_btn.configure(text="Check updates", state="normal")
         if manual:
-            messagebox.showinfo("Check updates", f"You have the latest version (v{__version__}).", parent=self.root)
+            extra = f"\n\n{tts_text}" if tts_text else ""
+            messagebox.showinfo("Check updates", f"You have the latest version (v{__version__}).{extra}", parent=self.root)
+
+    def _ask_tts_update(self, header: str = "") -> None:
+        if self._update_downloading or not self._tts_updates:
+            return
+        total = sum(int(f.get("size") or 0) for f in self._tts_updates)
+        engines = sorted({str(f.get("engine") or "").title() for f in self._tts_updates})
+        names = ", ".join(str(f.get("name") or "") for f in self._tts_updates)
+        text = (header + "\n\n" if header else "") + (
+            f"Voice model update available for {' and '.join(engines)}:\n{names}\n\n"
+            f"Download size: about {total / (1024 * 1024):.0f} MB.\n\n"
+            "Download and install now? Restart the app after the update to use the new files.")
+        if not messagebox.askyesno("Update voices", text, parent=self.root):
+            return
+        self._start_tts_update()
+
+    def _start_tts_update(self) -> None:
+        if self._update_downloading or not self._tts_updates:
+            return
+        self._update_downloading = True
+        self.update_btn.configure(text="Downloading...", state="disabled")
+        self.ticker_var.set("Downloading voice model updates...")
+        files = list(self._tts_updates)
+        total = sum(int(f.get("size") or 0) for f in files)
+
+        def job() -> None:
+            done_before = 0
+            last = [-1]
+            try:
+                for f in files:
+                    size = int(f.get("size") or 0)
+                    base = done_before
+
+                    def progress(done: int, _tot: int, base: int = base) -> None:
+                        if total <= 0:
+                            return
+                        pct = min(100, int((base + done) * 100 / total))
+                        if pct >= last[0] + 2 or pct == 100:
+                            last[0] = pct
+                            self.ui_events.put(("tts_update_progress", pct))
+
+                    download_update(str(f["url"]), Path(str(f["dest"])), progress=progress, timeout=120.0)
+                    done_before += size
+                self.ui_events.put(("tts_update_done", len(files)))
+            except Exception as exc:
+                self.ui_events.put(("tts_update_failed", str(exc)))
+
+        threading.Thread(target=job, name="tts-download", daemon=True).start()
 
     def _ask_install_update(self, info: dict) -> None:
         if self._update_downloading:

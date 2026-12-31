@@ -78,8 +78,32 @@ class Engine:
         self.riser_buf: np.ndarray | None = None
         self.riser_start_frame: int | None = None
         self._peak = 0.0
+        # stop fade: when stopping, the mixed output fades to silence first
+        self._stopping = False
+        self._fade_total = 0
+        self._fade_left = 0
 
         self._resolve_samplerate()
+
+    def _reset_playback_locked(self) -> None:
+        """Clear all playback state (call with the engine lock held)."""
+        self.deck = None
+        self.next_deck = None
+        self.trans_buf = None
+        self.trans_active = False
+        self.trans_pos = 0
+        self.plan = None
+        self.mix_at_frame = None
+        self.voice_active = False
+        self.voice_buf = None
+        self.voice_env = None
+        self.voice_pos = 0
+        self.voice_delay_frames = 0
+        self.riser_buf = None
+        self.riser_start_frame = None
+        self._stopping = False
+        self._fade_total = 0
+        self._fade_left = 0
 
     def _resolve_samplerate(self) -> None:
         dev = self.device_index if self.device_index is not None else default_output_index()
@@ -116,15 +140,7 @@ class Engine:
 
     def close(self) -> None:
         with self._lock:
-            self.deck = None
-            self.next_deck = None
-            self.trans_buf = None
-            self.trans_active = False
-            self.voice_active = False
-            self.voice_buf = None
-            self.voice_delay_frames = 0
-            self.riser_buf = None
-            self.riser_start_frame = None
+            self._reset_playback_locked()
             self._gen += 1
             self._prep_seq += 1
             self._voice_gen += 1
@@ -168,6 +184,10 @@ class Engine:
                             outdata[m:m + len(tail)] = tail
                             self.deck["pos"] = pos + len(tail)
                         self.events.put(("advanced", self.deck["track"]))
+                    elif self._stopping:
+                        self.deck = None
+                        self.riser_buf = None
+                        self.riser_start_frame = None
                     else:
                         self.deck = None
                         self.riser_buf = None
@@ -208,7 +228,11 @@ class Engine:
                 pos += n
                 if pos >= len(arr):
                     # track ran out before the planned mix point
-                    if self.next_deck is not None and self.trans_buf is not None and self.mix_at_frame is not None:
+                    if self._stopping:
+                        self.deck = None
+                        self.riser_buf = None
+                        self.riser_start_frame = None
+                    elif self.next_deck is not None and self.trans_buf is not None and self.mix_at_frame is not None:
                         self.deck["pos"] = min(self.mix_at_frame, len(arr))
                         self.trans_active = True
                         self.trans_pos = 0
@@ -230,7 +254,8 @@ class Engine:
                 else:
                     self.deck["pos"] = pos
                     if (self.trans_buf is not None and self.mix_at_frame is not None
-                            and not self.trans_active and pos >= self.mix_at_frame):
+                            and not self.trans_active and pos >= self.mix_at_frame
+                            and not self._stopping):
                         self.trans_active = True
                         self.trans_pos = 0
                         self.riser_buf = None
@@ -240,7 +265,8 @@ class Engine:
             # DJ voice on top with ducking, optionally delayed to a beat / downbeat
             if self.voice_delay_frames > 0:
                 self.voice_delay_frames = max(0, self.voice_delay_frames - n)
-            elif self.voice_buf is not None and not self.voice_active and self.voice_env is not None:
+            elif (self.voice_buf is not None and not self.voice_active and self.voice_env is not None
+                    and not self._stopping):
                 self.voice_active = True
                 self.events.put(("voice_started", None))
             if self.voice_active and self.voice_buf is not None and self.voice_env is not None:
@@ -256,6 +282,16 @@ class Engine:
                     self.voice_buf = None
                     self.events.put(("voice_done", None))
 
+            if self._stopping and self._fade_total > 0:
+                fade_env = np.clip(
+                    (self._fade_left - np.arange(n, dtype=np.float32)) / float(self._fade_total),
+                    0.0, 1.0,
+                )
+                outdata *= fade_env[:, None].astype(np.float32)
+                self._fade_left -= n
+                if self._fade_left <= 0:
+                    self._reset_playback_locked()
+                    self.events.put(("stopped", None))
             if self.volume != 1.0:
                 outdata *= self.volume
             np.clip(outdata, -1.0, 1.0, out=outdata)
@@ -284,6 +320,9 @@ class Engine:
             self.voice_delay_frames = 0
             self.riser_buf = None
             self.riser_start_frame = None
+            self._stopping = False
+            self._fade_total = 0
+            self._fade_left = 0
 
         def job() -> None:
             try:
@@ -425,22 +464,28 @@ class Engine:
             self._gen += 1
             self.events.put(("advanced", self.deck["track"]))
 
-    def stop(self) -> None:
+    def stop(self, fade_seconds: float = 1.2) -> None:
+        """Stop playback. Fade the music (and any voice) out, then clear the decks."""
         with self._lock:
-            self.deck = None
+            has_audio = (self.deck is not None or self.trans_active
+                         or self.voice_active or self.voice_buf is not None)
+            self._prep_seq += 1
+            self._gen += 1
+            self._voice_gen += 1
             self.next_deck = None
-            self.trans_buf = None
-            self.trans_active = False
-            self.mix_at_frame = None
-            self.voice_active = False
-            self.voice_buf = None
-            self.voice_delay_frames = 0
+            self.plan = None
             self.riser_buf = None
             self.riser_start_frame = None
-            self._gen += 1
-            self._prep_seq += 1
-            self._voice_gen += 1
-        self.events.put(("stopped", None))
+            if not self.trans_active:
+                self.trans_buf = None
+                self.mix_at_frame = None
+            if not has_audio or fade_seconds <= 0:
+                self._reset_playback_locked()
+                self.events.put(("stopped", None))
+                return
+            self._stopping = True
+            self._fade_total = max(1, int(float(fade_seconds) * self.sr))
+            self._fade_left = self._fade_total
 
     def preview_voice(self, path: str) -> bool:
         """Play a short voice sample for settings preview, even when no song is playing."""
@@ -575,5 +620,6 @@ class Engine:
                 "in_transition": self.trans_active,
                 "voice_active": self.voice_active,
                 "voice_waiting": bool(self.voice_buf is not None and not self.voice_active),
+                "stopping": self._stopping,
                 "peak": self._peak,
             }

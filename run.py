@@ -93,9 +93,11 @@ def _check() -> int:
     try:
         from radioai.config import APP_DIR, DATA_DIR, DB_FILE, RESOURCE_DIR, SETTINGS_FILE
         from radioai import __version__
+        from radioai.update import ENGINE_PACKAGES, installed_package_version
         info.update({
             "version": __version__,
             "frozen": bool(getattr(sys, "frozen", False)),
+            "tts_versions": {key: installed_package_version(pkg) for key, pkg in ENGINE_PACKAGES.items()},
             "assets_ok": all((RESOURCE_DIR / "assets" / name).exists()
                              for name in ("impnlee-mark-40.png", "impnlee-wordmark.png", "impnlee.ico", "impnlee-mark.png")),
             "app_dir": str(APP_DIR),
