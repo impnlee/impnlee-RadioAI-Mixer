@@ -29,8 +29,8 @@ from .engine import Engine, default_output_index, list_output_devices
 from .library import Library, track_key
 from .radiodj import RadioDJError, RadioDJReader
 from .selector import build_queue, load_pool, norm_title, parse_request, pick_next, track_length
-from .update import (RELEASES_PAGE, check_latest, describe_tts, download as download_update,
-                     launch_installer, tts_updates_from, updates_dir)
+from .update import (RELEASES_PAGE, check_latest, cleanup_updates, describe_tts,
+                     download as download_update, launch_installer, tts_updates_from, updates_dir)
 from . import __version__
 
 # ---- colours (dark radio/DJ look) ----
@@ -1276,6 +1276,7 @@ class App:
         self._update_downloading = False
         self._update_manual = False
         self._tts_updates: list[dict] = []
+        cleanup_updates()
         self._build_style()
         self._build_ui()
         self._refresh_queue()
@@ -1352,7 +1353,7 @@ class App:
         root.title("impnlee RadioAI Mixer — X FM Naga")
         root.configure(bg=BG)
         root.geometry("1440x860")
-        root.minsize(1180, 720)
+        root.minsize(1280, 760)
         self._load_brand_assets()
 
         # ---- top bar ----
@@ -1374,7 +1375,7 @@ class App:
         ttk.Checkbutton(top, text="AI voice", variable=self.voice_var, command=self._toggle_voice).pack(side="right", padx=(12, 0))
         ttk.Label(top, text="Output:", foreground=MUTED).pack(side="right", padx=(16, 6))
         self.device_var = tk.StringVar()
-        self.device_combo = ttk.Combobox(top, textvariable=self.device_var, state="readonly", width=56)
+        self.device_combo = ttk.Combobox(top, textvariable=self.device_var, state="readonly", width=46)
         self.device_combo.pack(side="right")
         self.device_combo["values"] = self._device_labels()
         self.device_combo.bind("<<ComboboxSelected>>", lambda e: self._apply_device_from_combo())

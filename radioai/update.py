@@ -323,6 +323,7 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
         "@echo off",
         "ping -n 3 127.0.0.1 >nul",
         f'"{installer}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS',
+        f'del /f /q "{installer}" >nul 2>&1',
     ]
     if restart_exe:
         lines.append(f'start "" "{restart_exe}"')
@@ -343,3 +344,24 @@ def launch_installer(installer_path: str, restart_exe: str | None = None) -> boo
 
 def updates_dir() -> Path:
     return DATA_DIR / "updates"
+
+
+def cleanup_updates() -> None:
+    """Remove old downloaded installers and partial files from data/updates.
+
+    Called at app start. The helper batch file deletes the installer after a
+    successful install; this removes anything left by a failed or stopped update.
+    """
+    folder = updates_dir()
+    try:
+        if not folder.is_dir():
+            return
+        for path in folder.iterdir():
+            name = path.name.lower()
+            if path.is_file() and (name.endswith(".exe") or name.endswith(".part")):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass

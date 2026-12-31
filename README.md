@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.2.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.2.3.exe`.
 
 ## Updates
 
@@ -43,7 +43,7 @@ All data stays in `data/` next to the app or exe:
 - `data/mixer.db` — local library cache and play log
 - `data/tts/` — Kokoro and Piper voice models
 - `data/ai/` and `data/voice/` — DJ line and voice caches
-- `data/updates/` — downloaded installer while an update installs
+- `data/updates/` — downloaded installer while an update installs; old files are removed after install and on the next start
 
 ## Run from source
 
