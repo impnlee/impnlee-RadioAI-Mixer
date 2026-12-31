@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.6.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.7.exe`.
 
 ## Library, queue and station IDs
 
@@ -52,7 +52,7 @@ You can turn the startup check off in "RadioDJ + AI settings", or check by hand 
 All data stays in `data/` next to the app or exe:
 - `data/settings.json` — settings
 - `data/mixer.db` — local library cache and play log
-- `data/tts/` — Kokoro and Piper voice models
+- `data/tts/` — Kokoro and Piper voice models. This includes the Piper Filipino voice `tl_PH-filipino-medium` (language tl_PH, medium quality, male). It comes from `IhorShevchuk/piper-voice-tl-filipino` on Hugging Face and uses the CC BY-NC-SA 4.0 license (no commercial use).
 - `data/ai/` and `data/voice/` — DJ line and voice caches
 - `data/updates/` — downloaded installer while an update installs; old files are removed after install and on the next start
 
