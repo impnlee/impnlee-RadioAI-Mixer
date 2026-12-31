@@ -20,7 +20,7 @@ To make the installer, install Inno Setup 6 and build the exe first, then run:
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" .\installer.iss
 ```
 
-The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.9.exe`.
+The installer is written to `dist\impnlee-RadioAI-Mixer-Setup-0.3.10.exe`.
 
 ## Library, queue and station IDs
 
@@ -55,6 +55,7 @@ All data stays in `data/` next to the app or exe:
 - `data/tts/` — Kokoro and Piper voice models. This includes the Piper Filipino voice `tl_PH-filipino-medium` (language tl_PH, medium quality, male). It comes from `IhorShevchuk/piper-voice-tl-filipino` on Hugging Face and uses the CC BY-NC-SA 4.0 license (no commercial use).
 - DJ lines: the app writes the line in Filipino (Tagalog) when the chosen voice is a Filipino voice (for example `tl_PH-filipino-medium`). Kokoro and English Piper voices get English lines. In random voice mode each line follows the voice picked for it. If Ollama is used, it is asked for a Filipino line for a Filipino voice.
 - DJ lines follow the song mood: upbeat songs get energetic lines, slow songs get slow and relaxed lines. The app uses the song analysis (energy, mood, tempo). When the song is not analyzed yet, it uses the general lines.
+- Filipino lines have more variety and Filipino puns (wordplay) on song title words and artist names. For example a title with "tulog" gets a joke about sleep, and a title with "puso" gets a heart joke. About 45% of Filipino lines use a pun when one fits the song. A pun line replaces a direct translation.
 - `data/ai/` and `data/voice/` — DJ line and voice caches
 - `data/updates/` — downloaded installer while an update installs; old files are removed after install and on the next start
 

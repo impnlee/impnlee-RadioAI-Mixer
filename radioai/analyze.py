@@ -217,7 +217,7 @@ def _energy_and_mood(x: np.ndarray, sr: int, key: str) -> tuple[float, str]:
     bright = float(np.clip(zcr / 0.35, 0.0, 1.0))
     minor = key.endswith("min") if key else False
     if energy < 0.38:
-        mood = "chill" if not bright > 0.6 else "moody"
+        mood = "chill" if bright <= 0.6 else "moody"
     elif energy > 0.62:
         mood = "dark" if minor else "upbeat"
     else:

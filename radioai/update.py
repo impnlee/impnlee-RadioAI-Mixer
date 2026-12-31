@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import __version__
-from .ai_dj import KOKORO_DIR, KOKORO_MODEL, KOKORO_VOICES, PIPER_DIR, list_piper_voices
+from .ai_dj import KOKORO_MODEL, KOKORO_VOICES, PIPER_DIR, list_piper_voices
 from .config import DATA_DIR
 
 GITHUB_REPO = "impnlee/impnlee-RadioAI-Mixer"

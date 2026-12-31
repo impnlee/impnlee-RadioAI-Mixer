@@ -102,33 +102,205 @@ STATION = "X FM Naga, Philippines"
 
 # Filipino (Tagalog) lines. Used when the chosen voice is a Filipino voice.
 GENERIC_FIL = [
-    "Iyon ay {artist} kasama ang {title} — dito lang sa {station}!",
-    "Bagong kanta mula kay {artist} — {title}, dito sa {station}!",
+    "Ang {artist} kasama ang {title} — dito lang sa {station}!",
+    "Bagong kanta mula sa {artist} — {title}, dito sa {station}!",
     "{artist} at {title} — salamat sa pakikinig sa {station}!",
-    "{title} mula kay {artist} — pakinggan mo 'yan sa {station}!",
-    "Si {artist} ang tumugtog ng {title} — huwag kang aalis, ha!",
+    "{title} mula sa {artist} — pakinggan mo 'yan sa {station}!",
+    "Tumugtog ang {artist} ng {title} — huwag kang aalis, ha!",
     "Isa pang magandang kanta — {artist}, {title}, dito sa {station}!",
-    "Kumusta? Si {artist} ang may handog na {title} ngayon!",
-    "Tara, pakinggan natin si {artist} at ang {title} dito sa X FM Naga!",
-    "Bitawan mo na ang volume — si {artist} kasama ang {title}!",
-    "Narito na si {artist} at ang {title} — dito lang sa {station}!",
-    "Heto na ang {title} mula kay {artist} — itodo na natin!",
+    "Kumusta? Ang {artist} ang may handog na {title} ngayon!",
+    "Tara, pakinggan natin ang {artist} at ang {title} dito sa X FM Naga!",
+    "Lakasan mo na ang volume — {artist} at {title}, dito sa {station}!",
+    "Narito na ang {artist} at ang {title} — dito lang sa {station}!",
+    "Heto na ang {title} mula sa {artist} — itodo na natin!",
     "Walang tulugan — {artist} at {title} sa {station}!",
+    "Una sa lista natin ngayon — {artist} at {title}!",
+    "Pakinggan natin muli ang {artist} — {title}, dito sa {station}!",
+    "Ang galing ng {artist}, ano? Heto pa ang {title}!",
+    "Para sa inyong lahat — {artist} at {title} sa {station}!",
+    "Heto na ang kasunod — {title} ng {artist}!",
+    "Tugtog na ng {artist} — {title}, dito sa {station}!",
+    "Bago mag-break, heto muna ang {artist} at {title}!",
+    "Hindi mawawala ang {artist} — {title} sa {station}!",
+    "Sino ang mahilig sa {artist}? Heto ang {title}!",
+    "Ang {title} ng {artist} — isa sa mga paborito natin!",
+    "Tara't sumabay sa {artist} at {title}!",
+    "Pasok na ang {artist} — {title}, dito sa {station}!",
+    "Isang solid na kanta — {artist}, {title}, dito sa {station}!",
+    "Huwag lumipat ng istasyon — {artist} at {title} ang kasunod!",
+    "Ang {artist} muna — {title}, dito sa {station}!",
+    "Napakaganda ng {title} ng {artist} — pakinggan natin!",
+    "Mula sa {artist} — {title}, para sa inyo!",
+    "Eto na, {artist} at {title} — dito sa {station}!",
 ]
 LOCAL_FIL = [
-    "Kumusta, Naga City! Si {artist} ang tumugtog ng {title}, dito sa {station}!",
+    "Kumusta, Naga City! Ang {artist} kasama ang {title}, dito sa {station}!",
     "Mula sa Naga City hanggang buong Bicol Region — {artist} at {title} sa X FM Naga!",
     "Tuloy lang ang saya sa Bicol — {artist} at {title}, dito sa X FM Naga!",
-    "Mapa-Naga City ka man o saanman sa Bicol, si {artist} at {title} ang tugtog ngayon sa X FM Naga!",
+    "Mapa-Naga City ka man o saanman sa Bicol, {artist} at {title} ang tugtog ngayon sa X FM Naga!",
     "Direkta mula sa Naga City, Pilipinas — {artist} at {title} sa {station}!",
     "Para sa lahat ng tagapakinig sa Bicol — {artist} at {title} sa X FM Naga!",
+    "Naga City, ito ang {artist} at {title} para sa inyo!",
+    "Bicol pride! Pakinggan ang {artist} at {title} dito sa X FM Naga!",
+    "Sa mga taga-Naga at buong Bicol — {artist} at {title} ang handog namin!",
+    "Umaga, hapon, o gabi man sa Naga City — {artist} at {title} sa X FM Naga!",
+    "Salamat sa lahat ng nakikinig sa Naga City — {artist} at {title} ang kasunod!",
+    "Mula Naga hanggang Legazpi — {artist} at {title} sa X FM Naga!",
 ]
 LIGHT_FIL = [
     "{artist}, {title}, dito sa X FM Naga!",
-    "Narito si {artist} kasama ang {title}.",
-    "{title}, ni {artist}.",
+    "Narito ang {artist} kasama ang {title}.",
+    "{title}, ng {artist}.",
     "Isa pang kanta — {artist}, {title}.",
+    "Ang {artist} — {title}!",
+    "{title} — {artist}, sa X FM Naga!",
+    "Heto ang {artist}, {title}.",
+    "Tugtog: {artist}, {title}.",
 ]
+
+# Filipino puns on song titles and artist names (wordplay, not a direct translation).
+FIL_TITLE_PUNS = {
+    "puso": ["Pusong nasaktan? Ang {artist} at {title} ang gamot — dito sa {station}!",
+             "Puso para sa puso — {artist} at {title}, dito sa {station}!"],
+    "pagibig": ["Pag-ibig nga naman! {artist} at {title} ang sagot ng {station}.",
+                "Pag-ibig ang tema — {artist} at {title}, dito sa {station}!"],
+    "ibig": ["Ibig sabihin, mahal ka namin — heto ang {artist} at {title}!",
+             "Ibig mo bang malaman? {artist} at {title} ang sagot!"],
+    "mahal": ["Mahal na mahal namin kayo — {artist} at {title}, dito sa {station}!",
+              "Mahal? Mura lang ang pagmamahal — {artist} at {title} ang handog namin!"],
+    "sinta": ["Sinta, ito ang {artist} at {title} para sa 'yo!",
+              "O sinta, pakinggan mo ang {title} ng {artist}!"],
+    "gabi": ["Gabing gising ang {station} — {artist} at {title}!",
+             "Magandang gabi! {artist} at {title}, dito sa {station}!"],
+    "araw": ["Araw-araw, may {artist} at {title} sa {station}!",
+             "Buong araw na saya — {artist} at {title}!"],
+    "ulan": ["Kahit umulan, tuloy ang {artist} at {title} sa {station}!",
+             "Ulan man o init, {artist} at {title} ang kasama ninyo!"],
+    "init": ["Init na init — {artist} at {title} ang pampalamig... o pampainit?",
+             "Ang init! {artist} at {title} ang sagot sa {station}!"],
+    "lamig": ["Lamig ng gabi — {artist} at {title} ang yakap sa inyo!"],
+    "sayaw": ["Sayaw na, walang mahiyain — {artist} at {title}!",
+              "Sayaw tayo! {artist} at {title}, dito sa {station}!"],
+    "kanta": ["Kantang tatak sa puso — {artist} at {title}!",
+              "Isang kanta para sa inyo — {artist}, {title}!"],
+    "buhay": ["Buhay nga naman — {artist} at {title}, dito sa {station}!",
+              "Buhay at kanta — {artist} at {title} ang tema natin ngayon!"],
+    "luha": ["Tuyuin na ang luha — {artist} at {title} ang kasama mo!",
+             "May luha man, tuloy ang kanta — {artist} at {title}!"],
+    "ngiti": ["Ngiti lang, ha! {artist} at {title} ang hatid namin!",
+              "Ngiti ngayon, kanta mamaya — {title} ng {artist}!"],
+    "pangarap": ["Pangarap mo rin ba? {artist} at {title} ang kasama mo!",
+                 "Pangarap lang? Gawin nating totoo — {artist} at {title}!"],
+    "tulog": ["Wag ka pang matulog — {artist} at {title} muna!",
+              "Tulog na? Hindi pa! {artist} at {title} sa {station}!"],
+    "gising": ["Gising na, gising na! {artist} at {title} ang tawag sa 'yo!",
+               "Gising pa? Heto ang {artist} at {title}!"],
+    "hangin": ["Parang hangin ang {artist} at {title} — dito sa {station}!",
+               "Hangin sa gabi — {artist} at {title}!"],
+    "dagat": ["Parang dagat ang alon ng {title} ng {artist}!",
+              "Dagat ng emosyon — {artist} at {title}!"],
+    "bituin": ["Makinang na bituin — {artist} at {title}, dito sa {station}!",
+               "Bituin ka, {artist} — {title}, dito sa {station}!"],
+    "pasko": ["Pasko na naman! Regalo namin sa inyo — {artist} at {title}!",
+              "Paskong saya — {artist} at {title}, dito sa {station}!"],
+    "saya": ["Saya ng gabi! {artist} at {title}, dito sa {station}!",
+             "Saya lang ang usapan — {artist} at {title}!"],
+    "lungkot": ["Lungkot? Ipagpag mo 'yan sa {artist} at {title}!",
+                "Lungkot man, may kanta — {artist} at {title}!"],
+    "bahay": ["Sa bahay lang? {artist} at {title} ang kasama mo!",
+              "Uwi na sa bahay, dala ang {artist} at {title}!"],
+    "daan": ["Sa daan, kasama ang {artist} at {title}!",
+             "Daan-daan na, {title} ng {artist} pa rin ang paborito!"],
+    "paalam": ["Paalam na? Hindi pa! {artist} at {title} sa {station}!",
+               "Paalam muna sa lungkot — {artist} at {title} ang kasunod!"],
+    "bakit": ["Bakit nga ba? Tanong ng {artist} sa {title} — sagot: dahil maganda!",
+              "Bakit? E, kasi maganda ang {title} ng {artist}!"],
+    # English title words sung by the Filipino voice still get Filipino wordplay.
+    "love": ["Love? Pag-ibig! {artist} at {title} ang kanta ng puso.",
+             "Love na love namin kayo — {artist} at {title} sa {station}!"],
+    "heart": ["Heart na heart ang {artist} at {title} — dito sa {station}!",
+              "Pusong malambing — {artist} at {title}!"],
+    "night": ["Night na, gabi na — {artist} at {title} ang kasama mo!",
+              "Walang tulugan tonight — {artist} at {title} sa {station}!"],
+    "rain": ["Ulan pa rin? Tuloy ang {artist} at {title} sa {station}!"],
+    "fire": ["Apoy! Init na init ang {artist} at {title}!"],
+    "dance": ["Sayaw na! {artist} at {title}, dito sa {station}!"],
+    "dream": ["Pangarap lang? Heto na ang {artist} at {title}!"],
+    "baby": ["Baby, pakinggan mo ang {artist} at {title}!",
+             "Baby pa ba o bata? Heto ang {artist} at {title}!"],
+    "sun": ["Araw ng saya — {artist} at {title} ang pampasigla!"],
+    # Common OPM and English title words.
+    "ikaw": ["Ikaw? Ikaw talaga ang tema ng {artist} sa {title} — dito sa {station}!",
+             "Ikaw ang dahilan — {artist} at {title}, dito sa {station}!"],
+    "ako": ["Ako naman ang bahala — {artist} at {title} ang tugtog!"],
+    "tayo": ["Tayo lang? Tayo nang lahat — {artist} at {title}, dito sa {station}!"],
+    "sana": ["Sana? Sana all — {artist} at {title} ang handog namin!"],
+    "buwan": ["Buwan ng gabi — {artist} at {title}, dito sa {station}!"],
+    "muli": ["Muli nating pakinggan — {artist} at {title}!"],
+    "kahit": ["Kahit ano pa, {artist} at {title} ang kasama mo!"],
+    "hindi": ["Hindi ka nag-iisa — {artist} at {title}, dito sa {station}!"],
+    "dahil": ["Dahil sa {artist}, heto ang {title}!"],
+    "habang": ["Habang may kanta, may {artist} at {title}!"],
+    "tanging": ["Tanging ikaw? Tanging kanta — {artist} at {title}!"],
+    "sandali": ["Isang sandali lang — {artist} at {title}!"],
+    "panahon": ["Panahon ng kanta — {artist} at {title} sa {station}!"],
+    "alala": ["Alaala ng nakaraan — {artist} at {title}!"],
+    "memory": ["Memory na memory — {artist} at {title} sa {station}!"],
+    "girl": ["Girl, pakinggan mo ang {artist} at {title}!"],
+    "time": ["Time na para sa {artist} at {title} — dito sa {station}!"],
+    "life": ["Life na life — {artist} at {title} sa {station}!"],
+    "song": ["Song na song — {artist} at {title}!"],
+    "world": ["World ng kanta — {artist} at {title}!"],
+    "again": ["Again? Muli! {artist} at {title}, dito sa {station}!"],
+    "eyes": ["Mata sa mata — {artist} at {title}!"],
+    "good": ["Good na good — {artist} at {title} sa {station}!"],
+    "slow": ["Slow lang tayo — {artist} at {title}!"],
+}
+
+# Filipino puns on artist names. Keys are lowercase parts of the artist name.
+FIL_ARTIST_PUNS = {
+    "eraserheads": ["Eraserheads? Eraser mo na ang lungkot — heto ang {title}!",
+                    "Eraserheads — parang lapis, may {title} na pantanggal ng lungkot!"],
+    "apo hiking society": ["Apo Hiking Society? Apo sa pagmamahal — {title} ang alay!",
+                           "Apo? Kami ang humihiling — pakinggan ang {title}!"],
+    "parokya ni edgar": ["Parokya ni Edgar? Parokya namin kayo sa {station} — heto ang {title}!",
+                         "Parokya ni Edgar — eksena na ng {title}!"],
+    "kamikazee": ["Kamikazee? Muntik nang sumabog sa saya — {title}!"],
+    "bamboo": ["Bamboo? Tuhod-kay-bamboo, tuwid ang tugtog — {title}!"],
+    "rivermaya": ["Rivermaya? Ilog ng musika — heto ang {title}!"],
+    "ben&ben": ["Ben&Ben? Benepisyo ng lahat ang {title}!"],
+    "sb19": ["SB19? A't S na, B at 19 — heto ang {title}!"],
+    "moira": ["Moira? Moira nang pag-ibig — pakinggan ang {title}!"],
+    "regine": ["Regine? Regine talaga ang boses — heto ang {title}!"],
+    "sarah g": ["Sarah G? Sarah lahat ng galing — {title} na!"],
+    "gary v": ["Gary V? Gary V na, Gary V pa — heto ang {title}!"],
+    "jose mari chan": ["Jose Mari Chan? Pasko na naman — heto ang {title}!"],
+    "silent sanctuary": ["Silent Sanctuary? Tahimik pero malakas ang dating — {title}!"],
+    "december avenue": ["December Avenue? Disyembre na, {title} na!"],
+    "this band": ["This Band? Ito na ang banda — {title}!"],
+    "sugarfree": ["Sugarfree? Matamis pa rin ang {title}, walang asukal!"],
+    "gloc-9": ["Gloc-9? Gloc na, 9 pa — heto ang {title}!"],
+    "up dharma down": ["Up Dharma Down? Pataas ang tugtog — {title}!"],
+    "sponge cola": ["Sponge Cola? Sobrang lambot ng {title}!"],
+    "moonstar88": ["Moonstar88? Buwan at bituin — heto ang {title}!"],
+    "juan karlos": ["Juan Karlos? Juan lang ang tanging — {title}!"],
+    "lola amour": ["Lola Amour? Lola, may pag-ibig pa! — {title}!"],
+    "kz tandingan": ["KZ? KZ ang galing — heto ang {title}!"],
+}
+
+
+def filipino_puns(artist: str, title: str) -> list[str]:
+    """Filipino pun lines that fit words in the song title or the artist name."""
+    out: list[str] = []
+    words = set(re.findall(r"[a-z]+", (title or "").lower()))
+    for key, lines in FIL_TITLE_PUNS.items():
+        if key in words:
+            out.extend(lines)
+    artist_low = (artist or "").lower()
+    for key, lines in FIL_ARTIST_PUNS.items():
+        if key in artist_low:
+            out.extend(lines)
+    return list(dict.fromkeys(out))
 
 
 # Mood lines: energetic lines for upbeat songs, soft lines for slow songs.
@@ -157,20 +329,32 @@ CHILL = [
     "Peaceful and gentle — {artist} and {title} on {station}.",
 ]
 ENERGY_FIL = [
-    "Tara na, gisingin natin ang gabi! Si {artist} kasama ang {title}, dito sa {station}!",
+    "Tara na, gisingin natin ang gabi! Ang {artist} kasama ang {title}, dito sa {station}!",
     "Itodo na natin — {artist} at {title}, dito sa {station}!",
     "Lakasan pa natin ang volume — {artist} at {title} sa {station}!",
-    "Sige, sayaw na! Si {artist} ang may {title}, dito sa {station}!",
+    "Sige, sayaw na! Ang {artist} ang may {title}, dito sa {station}!",
     "Init na init — {artist} at {title}, dito sa {station}!",
     "Heto na ang malakas na tugtog — {artist} kasama ang {title} sa {station}!",
+    "Boom! {artist} at {title} — pumailanlang ang bahay!",
+    "Nakakahiya naman kung uupo ka lang — {artist} at {title} na!",
+    "Birit na 'to — {artist} at {title} sa {station}!",
+    "Party party! {artist} at {title}, dito sa {station}!",
+    "Huwag mahiya, sumayaw na sa {artist} at {title}!",
+    "Buong lakas! {artist} at {title} sa {station}!",
 ]
 CHILL_FIL = [
-    "Dahan-dahan lang — si {artist} kasama ang {title}, dito sa {station}.",
-    "Relax lang tayo — pakinggan natin si {artist} at ang {title} sa {station}.",
+    "Dahan-dahan lang — ang {artist} kasama ang {title}, dito sa {station}.",
+    "Relax lang tayo — pakinggan natin ang {artist} at ang {title} sa {station}.",
     "Isang malambing na kanta — {artist} at {title}, dito sa {station}.",
-    "Pahinga muna — si {artist} ang may {title} para sa iyo.",
+    "Pahinga muna — ang {artist} ang may {title} para sa iyo.",
     "Kalmado lang — {artist} at {title}, dito sa {station}.",
     "Humanda sa isang banayad na tugtog — {artist} kasama ang {title} sa {station}.",
+    "Tahimik na gabi, {artist} at {title} — dito sa {station}.",
+    "Tikman natin ang lungkot at saya — {artist}, {title}.",
+    "Banayad lang, parang hangin — {artist} at {title}.",
+    "Sakit sa puso? {artist} at {title} ang yakap sa iyo.",
+    "Lambing ng gabi — {artist} at {title}, dito sa {station}.",
+    "Slow motion muna — {artist} at {title} sa {station}.",
 ]
 
 
@@ -245,10 +429,15 @@ def template_line_ex(artist: str, title: str, light: bool = False, rng: random.R
     if filipino:
         if light:
             pool = LIGHT_FIL
-        elif rng.random() < 0.25:
-            pool = LOCAL_FIL
         else:
-            pool = mood_pool or GENERIC_FIL
+            puns = filipino_puns(artist, title)
+            pick = rng.random()
+            if pick < 0.25:
+                pool = LOCAL_FIL
+            elif puns and pick < 0.70:
+                pool = puns  # Filipino title / artist puns when the song gives us one
+            else:
+                pool = mood_pool or GENERIC_FIL
     elif light:
         pool = LIGHT
     elif rng.random() < 0.25:
@@ -286,8 +475,11 @@ def ollama_line(artist: str, title: str, next_title: str, url: str, model: str, 
     artist = _strip_parenthetical(_clean(artist)) or "your favourite artist"
     title = _strip_parenthetical(_clean(title)) or "this track"
     next_title = _strip_parenthetical(_clean(next_title)) or "this track"
-    language = ("Write the line in Filipino (Tagalog), natural for a radio DJ in Naga City. "
-                if str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog") else "")
+    filipino_line = str(lang or "en").lower() in ("fil", "tl", "filipino", "tagalog")
+    language = ("Write the line in Filipino (Tagalog or Taglish), natural for a radio DJ in Naga City, "
+                "not a direct translation. Use a playful Filipino pun (wordplay) on the song title "
+                "or artist name. "
+                if filipino_line else "")
     vibe_key = str(vibe or "").strip().lower()
     feel = ("The song is upbeat: make the line energetic, lively and full of energy. "
             if vibe_key == "energy" else

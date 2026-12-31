@@ -3149,7 +3149,7 @@ class App:
 
     def _draw_progress(self) -> None:
         c = self.progress
-        w, h = max(10, c.winfo_width()), 46
+        w = max(10, c.winfo_width())
         c.delete("all")
         snap = self.ctl.engine.snapshot()
         dur = snap.get("duration") or 0
